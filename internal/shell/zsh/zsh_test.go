@@ -19,7 +19,10 @@ func TestScript(t *testing.T) {
 	if s := Script(Options{Bin: "rx"}); strings.Contains(s, "typeset -g _rx_key=") {
 		t.Error("no key should leave the widget's default")
 	}
-	for _, want := range []string{"zle -N rx-edit", "zle -C _rx_capture", "mkfifo", "--shell zsh"} {
+	if s := Script(Options{Bin: "rx", SearchKey: "^R"}); !strings.Contains(s, "typeset -g _rx_search_key='^R'\n") {
+		t.Error("search key not baked in")
+	}
+	for _, want := range []string{"zle -N rx-edit", "zle -N rx-search", "zle -C _rx_capture", "mkfifo", "--shell zsh"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("script missing %q", want)
 		}
@@ -372,6 +375,84 @@ func TestWidgetErrorMessages(t *testing.T) {
 	}
 }
 
+// rx-search runs `rx search` on the buffer, which may be empty, through the
+// same loop as rx-edit. It is bound only when a search key is configured.
+func TestWidgetSearch(t *testing.T) {
+	for _, tt := range []struct {
+		name, rc string
+		script   []string
+		want     string
+	}{
+		{"accept", "_rx_search_key='^R'; rx-bind", []string{req("DONE", "13", "fixture alpha")}, "fixture alpha\n"},
+		{"RX_SEARCH_KEY", "RX_SEARCH_KEY='^Xs'; rx-bind", []string{req("DONE", "13", "fixture alpha")}, "fixture alpha\n"},
+		{"run", "_rx_search_key='^R'; rx-bind", []string{req("DONE", "13", "fixture alpha", "run")}, "fixture alpha\n"},
+		{"cancel", "_rx_search_key='^R'; rx-bind", []string{req("CANCEL")}, "fixture b\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := fake(t, tt.script...)
+			s.rc(tt.rc)
+			k := "\x12"
+			if tt.name == "RX_SEARCH_KEY" {
+				k = "\x18s"
+			}
+			steps := []string{"key:fixture b", "key:" + k}
+			if tt.name == "run" {
+				steps = append(steps, "file:"+filepath.Join(s.dir, "ran"))
+			} else {
+				steps = append(steps, "sleep:0.3", "key:\r", "file:"+filepath.Join(s.dir, "ran"))
+			}
+			s.run(steps...)
+			if got := s.read("args"); got != "search --shell zsh --cursor 9 -- fixture b\n" {
+				t.Errorf("rx args = %q", got)
+			}
+			if got := s.read("ran"); got != tt.want {
+				t.Errorf("ran %q, want %q", got, tt.want)
+			}
+			s.checkCleanedUp()
+		})
+	}
+
+	// An empty prompt is searched too.
+	s := fake(t, req("DONE", "13", "fixture alpha"))
+	s.rc("_rx_search_key='^R'; rx-bind")
+	s.run(append([]string{"key:\x12", "sleep:0.3"}, s.accept()...)...)
+	if got := s.read("args"); got != "search --shell zsh --cursor 0 -- \n" {
+		t.Errorf("empty prompt: rx args = %q", got)
+	}
+
+	// Without a search key, Ctrl-R stays zsh's own search.
+	s = fake(t, req("DONE", "13", "fixture alpha"))
+	s.rc("bindkey -e")
+	s.run("key:\x12", "expect:bck-i-search", "key:\x07", "sleep:0.2")
+	if _, err := os.Stat(filepath.Join(s.dir, "args")); err == nil {
+		t.Error("rx ran without a search key")
+	}
+}
+
+// rx-search writes the session's commands to $HISTFILE first, so rx sees
+// them, unless zsh already writes them as they run.
+func TestWidgetSearchFlushesHistory(t *testing.T) {
+	for _, tt := range []struct {
+		opts string
+		want bool
+	}{{"", true}, {"setopt incappendhistory", true}} {
+		s := fake(t, req("CANCEL"))
+		fakeRx, _ := filepath.Abs("../testdata/fake-rx")
+		s.write("rx", "#!/bin/sh\ncat \"$RX_HISTFILE\" >\"$RX_OUT/hist-at-start\" 2>/dev/null\nexec "+fakeRx+" \"$@\"\n")
+		if err := os.Chmod(filepath.Join(s.dir, "rx"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		s.rc("HISTSIZE=100 SAVEHIST=100\n" + tt.opts + "\n_rx_bin=" + s.dir + "/rx; _rx_search_key='^R'; rx-bind")
+		s.run(append(append([]string{"key:fixture one"}, s.accept()...), "key:\x12", "file:"+filepath.Join(s.dir, "args"), "sleep:0.2")...)
+		if got := s.read("hist-at-start"); strings.Contains(got, "fixture one") != tt.want {
+			t.Errorf("%q: history when rx started = %q", tt.opts, got)
+		}
+		if got := s.read("hist-at-start"); strings.Count(got, "fixture one") > 1 {
+			t.Errorf("%q: written twice: %q", tt.opts, got)
+		}
+	}
+}
+
 // TestWidgetEndToEnd drives the real rx binary: open the editor on
 // "fixture b", filter the shell's completion to alpha and pick it with
 // Ctrl-N, accept and run.
@@ -420,5 +501,27 @@ func TestWidgetEndToEnd(t *testing.T) {
 	s.run(append(steps, s.accept()...)...)
 	if got := s.read("ran"); got != "fixture b\n" {
 		t.Errorf("after cancel ran %q", got)
+	}
+
+	// History search: pick a line, or open it in the editor, which still
+	// gets the shell's completion.
+	search := func() *shell {
+		s := newShell(t, bin)
+		s.write(".zshenv", "export XDG_CACHE_HOME="+s.dir+"/cache XDG_CONFIG_HOME="+s.dir+"/config\n")
+		s.write("hist", ": 1700000000:0;fixture beta\n: 1700000100:0;ls -la\n")
+		s.rc("_rx_search_key='^R'; rx-bind")
+		return s
+	}
+	s = search()
+	steps = []string{"key:\x12", "expect:2/2", "key:bet", "expect:1/2", "key:\r", "sleep:0.3"}
+	s.run(append(steps, s.accept()...)...)
+	if got := s.read("ran"); got != "fixture beta\n" {
+		t.Errorf("search ran %q", got)
+	}
+	s = search()
+	steps = []string{"key:\x12", "expect:2/2", "key:bet", "expect:1/2", "key:\t", "expect:first host", "key:alp", "key:\x0e", "expect:alpha", "key:\r", "sleep:0.3"}
+	s.run(append(steps, s.accept()...)...)
+	if got := s.read("ran"); got != "fixture alpha\n" {
+		t.Errorf("search then edit ran %q", got)
 	}
 }

@@ -73,6 +73,11 @@ func runDoctor(shellName string) error {
 			height = "auto"
 		}
 		check("height", height, nil)
+		search := cfg.SearchKey
+		if search == "" {
+			search = "not bound (set search.key, e.g. '^R')"
+		}
+		check("search key", search, nil)
 	}
 
 	reg, err := loadRegistry()
@@ -98,7 +103,11 @@ func runDoctor(shellName string) error {
 		if err == nil && e.hist == nil {
 			err = errors.New("could not be indexed")
 		}
-		check("history", fmt.Sprintf("%s (%d bytes, loaded in %v)", hf, fi.Size(), time.Since(start).Round(time.Millisecond)), err)
+		lines := 0
+		if err == nil {
+			lines = len(e.hist.Lines)
+		}
+		check("history", fmt.Sprintf("%s (%d bytes, %d distinct commands, loaded in %v)", hf, fi.Size(), lines, time.Since(start).Round(time.Millisecond)), err)
 	}
 
 	cd := cacheDir()

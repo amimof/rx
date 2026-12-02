@@ -197,10 +197,23 @@ type FlagStat struct {
 // FlagsKey is the pseudo slot key under which flag names are recorded.
 const FlagsKey = "__flags"
 
+// LineStat records a whole history line: how often and how recently it was
+// run, and Seq, the position of its last use among all entries read, which
+// orders lines by recency also in history files without timestamps.
+type LineStat struct {
+	Count int
+	Last  int64
+	Seq   int
+}
+
 // Index maps command → slot key → value → stats.
 type Index struct {
 	Values map[string]map[string]map[string]*Stat
 	Flags  map[string]map[string]*FlagStat
+	// Lines holds every distinct history line, trimmed, for history search.
+	Lines map[string]*LineStat
+	// Seq is how many entries have been indexed.
+	Seq int
 
 	// Size is how many bytes of the history file have been indexed and Tail
 	// holds the bytes just before Size, used to detect a rewritten file.
@@ -209,7 +222,25 @@ type Index struct {
 }
 
 func newIndex() *Index {
-	return &Index{Values: map[string]map[string]map[string]*Stat{}, Flags: map[string]map[string]*FlagStat{}}
+	return &Index{Values: map[string]map[string]map[string]*Stat{}, Flags: map[string]map[string]*FlagStat{}, Lines: map[string]*LineStat{}}
+}
+
+func (x *Index) recordLine(cmd string, ts int64) {
+	x.Seq++
+	cmd = strings.TrimSpace(cmd)
+	if cmd == "" {
+		return
+	}
+	st := x.Lines[cmd]
+	if st == nil {
+		st = &LineStat{}
+		x.Lines[cmd] = st
+	}
+	st.Count++
+	st.Seq = x.Seq
+	if ts > st.Last {
+		st.Last = ts
+	}
 }
 
 // TakesValue implements spec.Inferrer: a flag takes a value if at least 80%
@@ -271,6 +302,7 @@ func (x *Index) add(entries []Entry, c spec.Classifier) {
 	lines := make([]parsed, 0, len(entries))
 	// Pass 1: flag statistics.
 	for _, e := range entries {
+		x.recordLine(e.Cmd, e.Time)
 		l := parse.Parse(e.Cmd)
 		lines = append(lines, parsed{l, e.Time})
 		for _, s := range l.Segments {
@@ -345,6 +377,38 @@ func (x *Index) Candidates(cmd, key string, now time.Time) []Candidate {
 	return out
 }
 
+// Line is a distinct history line.
+type Line struct {
+	Cmd   string
+	Count int
+	// Last is the time of its last use, 0 if the history has no times.
+	Last  int64
+	Score float64
+}
+
+// Commands returns the distinct history lines, most recently used first.
+// Score is the line's frecency.
+func (x *Index) Commands(now time.Time) []Line {
+	if x == nil {
+		return nil
+	}
+	type seqLine struct {
+		Line
+		seq int
+	}
+	ls := make([]seqLine, 0, len(x.Lines))
+	for cmd, st := range x.Lines {
+		s := Stat{Count: st.Count, Last: st.Last}
+		ls = append(ls, seqLine{Line{Cmd: cmd, Count: st.Count, Last: st.Last, Score: Frecency(&s, now)}, st.Seq})
+	}
+	sort.Slice(ls, func(i, j int) bool { return ls[i].seq > ls[j].seq })
+	out := make([]Line, len(ls))
+	for i, l := range ls {
+		out[i] = l.Line
+	}
+	return out
+}
+
 // Frecency combines use count and recency. Entries without timestamps
 // (plain history format) rank on count alone.
 func Frecency(st *Stat, now time.Time) float64 {
@@ -378,7 +442,7 @@ func Load(histfile, cacheDir, salt string, read Reader, c spec.Classifier) (*Ind
 	if err != nil {
 		return nil, err
 	}
-	h := sha256.Sum256(fmt.Appendf(nil, "v3\x00%s\x00%s", histfile, salt))
+	h := sha256.Sum256(fmt.Appendf(nil, "v4\x00%s\x00%s", histfile, salt))
 	cachePath := ""
 	var x *Index
 	if cacheDir != "" {

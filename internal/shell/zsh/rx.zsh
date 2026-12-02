@@ -5,9 +5,10 @@
 # requests over the fifos; this widget answers completion requests with the
 # live shell's completion system, so results match what <Tab> would give,
 # with the same environment, aliases and zstyles. See internal/shell/proto
-# for the protocol.
+# for the protocol. The rx-search widget runs `rx search` the same way.
 
 zmodload zsh/zutil 2>/dev/null
+zmodload zsh/parameter 2>/dev/null
 
 typeset -g _rx_bin=${_rx_bin:-rx}
 typeset -ga _rx_hits _rx_descs _rx_tags _rx_msgs
@@ -165,14 +166,13 @@ _rx_complete() {
   _rx_reply "${out[@]}" END
 }
 
-rx-edit() {
+# _rx_run SUBCOMMAND: runs `rx SUBCOMMAND` (edit or search) on the buffer,
+# answers its requests until it ends and sets the buffer from DONE.
+_rx_run() {
   # nomonitor keeps rx in the shell's process group so it may read the
   # terminal.
   setopt localoptions nomonitor nonotify noshwordsplit
-  if [[ -z ${BUFFER//[[:space:]]/} ]]; then
-    zle -M "rx: nothing to edit"
-    return 0
-  fi
+  local sub=$1
   if ! whence -p -- $_rx_bin >/dev/null; then
     zle -M "rx: binary not found: $_rx_bin"
     return 1
@@ -203,7 +203,7 @@ rx-edit() {
       # a fifo blocks until the other end is opened too: the order here
       # matches rx's redirections, and neither side opens one read-write,
       # so rx exiting is seen as EOF below.
-      "$_rx_bin" edit --shell zsh --cursor "$CURSOR" -- "$BUFFER" <$d/in >$d/out 2>>$log &!
+      "$_rx_bin" $sub --shell zsh --cursor "$CURSOR" -- "$BUFFER" <$d/in >$d/out 2>>$log &!
       exec {_rx_w}>$d/in {r}<$d/out
       # Open descriptors keep working after the names are gone.
       rm -rf -- $d
@@ -248,15 +248,44 @@ rx-edit() {
   (( run )) && zle accept-line
   return 0
 }
+
+rx-edit() {
+  if [[ -z ${BUFFER//[[:space:]]/} ]]; then
+    zle -M "rx: nothing to edit"
+    return 0
+  fi
+  _rx_run edit
+}
 zle -N rx-edit
 
-# rx-bind [key]: bind rx-edit in the emacs, viins and vicmd keymaps. Call it
-# again after plugins that reset keymaps (e.g. zsh-vi-mode) have loaded.
+# rx-search: search history for a command, starting with the buffer as the
+# query.
+rx-search() {
+  # Without these options zsh writes $HISTFILE only on exit. fc -AI appends
+  # the session's new commands now, and zsh won't append them again.
+  if [[ -n $HISTFILE && $options[incappendhistory] != on && $options[sharehistory] != on &&
+        $options[incappendhistorytime] != on ]]; then
+    fc -AI 2>/dev/null
+  fi
+  _rx_run search
+}
+zle -N rx-search
+
+# rx-bind [key [search-key]]: bind rx-edit in the emacs, viins and vicmd
+# keymaps, and rx-search, if it has a key, in emacs and viins (vicmd keeps
+# Ctrl-R as redo). Call it again after plugins that reset keymaps (e.g.
+# zsh-vi-mode) have loaded.
 rx-bind() {
   local key=${1:-${RX_KEY:-${_rx_key:-^X^X}}} km
+  local skey=${2:-${RX_SEARCH_KEY:-$_rx_search_key}}
   for km in emacs viins vicmd; do
     bindkey -M $km "$key" rx-edit
   done
+  if [[ -n $skey ]]; then
+    for km in emacs viins; do
+      bindkey -M $km "$skey" rx-search
+    done
+  fi
 }
 
 # rx-doctor: rx's own checks plus the shell-side state rx can't see.
@@ -265,10 +294,13 @@ rx-doctor() {
   print -r -- "widget:"
   print -r -- "  binary       $_rx_bin"
   print -r -- "  main keymap  ${${(z)$(bindkey -lL main)}[3]}"
-  local km b
-  for km in emacs viins vicmd; do
-    b=$(bindkey -M $km | grep -F ' rx-edit')
-    print -r -- "  $km${(l:13-$#km:: :)}${b:-(not bound)}"
+  local km b w
+  for w in rx-edit rx-search; do
+    for km in emacs viins vicmd; do
+      [[ $w == rx-search && $km == vicmd ]] && continue
+      b=$(bindkey -M $km | grep -F " $w")
+      print -r -- "  $km${(l:13-$#km:: :)}${b:-$w (not bound)}"
+    done
   done
   print -r -- "  log          ${RX_LOG:-${_rx_log:-${XDG_CACHE_HOME:-$HOME/.cache}/rx/rx.log}}"
 }

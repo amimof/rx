@@ -99,6 +99,33 @@ func TestEditBadConfig(t *testing.T) {
 	}
 }
 
+// rx search reports setup errors to the widget like rx edit does.
+func TestSearchErrors(t *testing.T) {
+	cfg := configHome(t, "search: { keys: { edit: [enter] } }\n")
+	if out, _ := rx(t, []string{cfg}, "search", "--shell", "zsh", "--cursor", "3", "--", "git"); !strings.HasPrefix(out, "ERROR\tconfig ") || !strings.Contains(out, "bound to both") {
+		t.Errorf("bad config: stdout %q", out)
+	}
+	if out, _ := rx(t, nil, "search", "--shell", "nosuch", "--", ""); !strings.HasPrefix(out, "ERROR\tunsupported shell \"nosuch\"") {
+		t.Errorf("unknown shell: stdout %q", out)
+	}
+}
+
+func TestInitSearchKey(t *testing.T) {
+	if out, _ := rx(t, nil, "init", "zsh"); strings.Contains(out, "_rx_search_key=") {
+		t.Errorf("search key bound by default: %.200q", out)
+	}
+	cfg := configHome(t, "search: { key: '^R' }\n")
+	if out, _ := rx(t, []string{cfg}, "init", "zsh"); !strings.Contains(out, "typeset -g _rx_search_key='^R'\n") {
+		t.Errorf("init zsh: %.300q", out)
+	}
+	if out, _ := rx(t, []string{cfg}, "init", "bash"); !strings.Contains(out, "_rx_search_key='^R'\n") {
+		t.Errorf("init bash: %.300q", out)
+	}
+	if out, _ := rx(t, []string{"RX_SEARCH_KEY=^R"}, "init", "fish"); !strings.Contains(out, "set -g _rx_search_key '^R'\n") {
+		t.Errorf("init fish with RX_SEARCH_KEY: %.300q", out)
+	}
+}
+
 func TestInit(t *testing.T) {
 	if out, _ := rx(t, nil, "init", "zsh"); !strings.Contains(out, "zle -N rx-edit") {
 		t.Errorf("init zsh = %.80q", out)

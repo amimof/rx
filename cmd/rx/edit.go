@@ -35,65 +35,106 @@ widget and makes rx talk to it on stdin/stdout.`,
 	return cmd
 }
 
-func runEdit(shellName string, cursor int, buf string) error {
-	// With --shell, rx was started by the widget and talks to it on stdin
-	// and stdout.
-	var client *proto.Client
+// session is what a widget-started command needs: the protocol client, if
+// started by a widget, the shell and the config.
+type session struct {
+	client *proto.Client
+	sh     *shell.Shell
+	cfg    *config.Config
+}
+
+// newSession starts a session. With shellName set, rx was started by the
+// widget and talks to it on stdin and stdout. An error has been reported
+// to the widget already.
+func newSession(shellName string) (*session, error) {
+	s := &session{}
 	if shellName != "" {
 		widget = true
-		client = proto.NewClient(shellName, os.Stdin, os.Stdout)
-	}
-	cancel := func() error {
-		if client != nil {
-			_ = client.Cancel()
-		}
-		return errCancelled
-	}
-	// fail reports err to the widget, which shows it below the prompt. It is
-	// also returned so it lands in the log.
-	fail := func(err error) error {
-		if client != nil {
-			_ = client.Error(err.Error())
-		}
-		return err
+		s.client = proto.NewClient(shellName, os.Stdin, os.Stdout)
 	}
 	sh, err := shell.Resolve(shellName)
 	if err != nil {
-		return fail(err)
+		return nil, s.fail(err)
 	}
 	cfg, err := config.Load(cfgFile)
 	if err != nil {
-		return fail(err)
+		return nil, s.fail(err)
 	}
+	s.sh, s.cfg = sh, cfg
+	return s, nil
+}
 
+func (s *session) cancel() error {
+	if s.client != nil {
+		_ = s.client.Cancel()
+	}
+	return errCancelled
+}
+
+// fail reports err to the widget, which shows it below the prompt. It is
+// also returned so it lands in the log.
+func (s *session) fail(err error) error {
+	if s.client != nil {
+		_ = s.client.Error(err.Error())
+	}
+	return err
+}
+
+// done hands the result line and cursor back to the widget, which runs it
+// if run is set. Standalone, the line is printed either way: running it
+// here would bypass the shell's aliases and functions.
+func (s *session) done(line string, cursor int, run bool) error {
+	if s.client != nil {
+		if run {
+			return s.client.Run(line, cursor)
+		}
+		return s.client.Done(line, cursor)
+	}
+	fmt.Println(line)
+	return nil
+}
+
+func runEdit(shellName string, cursor int, buf string) error {
+	s, err := newSession(shellName)
+	if err != nil {
+		return err
+	}
 	pos := len(buf)
 	if cursor >= 0 {
-		pos = sh.ToByte(buf, cursor)
+		pos = s.sh.ToByte(buf, cursor)
 	}
+	return s.edit(nil, buf, pos)
+}
+
+// edit runs the slot editor on the command at byte pos of buf and hands the
+// result to the widget. e is loaded if nil.
+func (s *session) edit(e *env, buf string, pos int) error {
+	cfg := s.cfg
 	line := parse.Parse(buf)
 	seg := line.SegmentAt(pos)
 	if seg < 0 {
-		return fail(errors.New("nothing to edit"))
+		return s.fail(errors.New("nothing to edit"))
 	}
-
-	e, err := loadEnv(sh, true)
-	if err != nil {
-		return fail(err)
+	if e == nil {
+		var err error
+		if e, err = loadEnv(s.sh, true); err != nil {
+			return s.fail(err)
+		}
 	}
 	cmd := e.cls.Classify(line, seg)
 	sp := e.reg.Lookup(cmd.Name)
 
 	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
 	if err != nil {
-		return fail(err)
+		return s.fail(err)
 	}
 	defer tty.Close()
 
 	// Only a non-nil client may become the engine's Shell: a nil
 	// *proto.Client in the interface would not compare equal to nil.
 	var live engine.Shell
-	if client != nil {
-		live = client
+	if s.client != nil {
+		live = s.client
 	}
 	eng := engine.New(live, &complete.Cache{Dir: filepath.Join(cacheDir(), "complete")})
 	eng.Complete = cfg.Complete
@@ -121,10 +162,10 @@ func runEdit(shellName string, cursor int, buf string) error {
 	}
 	out, err := tui.Run(opts)
 	if err != nil {
-		return fail(fmt.Errorf("editor: %w", err))
+		return s.fail(fmt.Errorf("editor: %w", err))
 	}
 	if out.Cancelled {
-		return cancel()
+		return s.cancel()
 	}
 	if store != nil && out.Focus != "" && out.Focus != opts.LastFocus {
 		store.Set(cmd.Name, out.Focus)
@@ -134,15 +175,6 @@ func runEdit(shellName string, cursor int, buf string) error {
 	}
 	rendered := out.Cmd.Render()
 	result := line.Splice(seg, rendered)
-	end := sh.FromByte(result, line.Segments[seg].Start+len(rendered))
-	if client != nil {
-		if out.Run {
-			return client.Run(result, end)
-		}
-		return client.Done(result, end)
-	}
-	// Standalone, the command is printed either way: running it here would
-	// bypass the shell's aliases and functions.
-	fmt.Println(result)
-	return nil
+	end := s.sh.FromByte(result, line.Segments[seg].Start+len(rendered))
+	return s.done(result, end, out.Run)
 }

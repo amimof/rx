@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+
+	"github.com/amimof/rx/internal/highlight"
 )
 
 // Parts of the editor that a theme styles.
@@ -35,7 +37,46 @@ const (
 	RoleFocus = "focus"
 	// RoleLink is a slot linked to the focused one in the preview.
 	RoleLink = "link"
+	// RoleMatch marks the characters a history search matched, on top of
+	// their highlighting.
+	RoleMatch = "match"
+	// RoleSelLine is the selected row of history search, on top of its
+	// highlighting.
+	RoleSelLine = "sel-line"
 )
+
+// Roles of the syntax highlighting of commands in history search, one per
+// highlight.Kind.
+const (
+	RoleHlCommand    = "hl-command"
+	RoleHlPrecommand = "hl-precommand"
+	RoleHlKeyword    = "hl-keyword"
+	RoleHlOption     = "hl-option"
+	RoleHlString     = "hl-string"
+	RoleHlVariable   = "hl-variable"
+	RoleHlSubst      = "hl-subst"
+	RoleHlOperator   = "hl-operator"
+	RoleHlRedirect   = "hl-redirect"
+	RoleHlAssign     = "hl-assign"
+	RoleHlGlob       = "hl-glob"
+	RoleHlComment    = "hl-comment"
+)
+
+// hlRoles maps each highlight kind to its role.
+var hlRoles = map[highlight.Kind]string{
+	highlight.Command:    RoleHlCommand,
+	highlight.Precommand: RoleHlPrecommand,
+	highlight.Keyword:    RoleHlKeyword,
+	highlight.Option:     RoleHlOption,
+	highlight.String:     RoleHlString,
+	highlight.Variable:   RoleHlVariable,
+	highlight.Subst:      RoleHlSubst,
+	highlight.Operator:   RoleHlOperator,
+	highlight.Redirect:   RoleHlRedirect,
+	highlight.Assign:     RoleHlAssign,
+	highlight.Glob:       RoleHlGlob,
+	highlight.Comment:    RoleHlComment,
+}
 
 // Style is how a part of the editor is drawn. Colors are an ANSI color
 // number, "0" to "255", or a hex color, "#rgb" or "#rrggbb"; empty leaves
@@ -63,6 +104,21 @@ func DefaultTheme() Theme {
 		RolePrompt:  {Bold: true},
 		RoleFocus:   {Reverse: true},
 		RoleLink:    {Underline: true},
+		RoleMatch:   {Bold: true, Underline: true},
+		RoleSelLine: {Bg: "236"},
+		// After zsh-syntax-highlighting's defaults.
+		RoleHlCommand:    {Fg: "2"},
+		RoleHlPrecommand: {Fg: "2", Underline: true},
+		RoleHlKeyword:    {Fg: "3", Bold: true},
+		RoleHlOption:     {Fg: "4"},
+		RoleHlString:     {Fg: "3"},
+		RoleHlVariable:   {Fg: "6"},
+		RoleHlSubst:      {Fg: "5"},
+		RoleHlOperator:   {Bold: true},
+		RoleHlRedirect:   {Fg: "5"},
+		RoleHlAssign:     {Fg: "6"},
+		RoleHlGlob:       {Fg: "4", Bold: true},
+		RoleHlComment:    {Fg: "8"},
 	}
 }
 

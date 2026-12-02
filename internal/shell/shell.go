@@ -41,6 +41,10 @@ type ScriptOptions struct {
 	// Log is the default log file, overridden by RX_LOG. Empty keeps the
 	// widget's default.
 	Log string
+	// SearchKey is the default key binding of history search in caret
+	// notation (^R). RX_SEARCH_KEY set in the shell overrides it; empty
+	// leaves history search unbound.
+	SearchKey string
 }
 
 // Shell describes one supported shell.

@@ -854,7 +854,13 @@ func TestViewBox(t *testing.T) {
 		if !strings.HasPrefix(lines[0], "╭") || !strings.HasPrefix(lines[last], "╰") {
 			t.Fatalf("width %d: no border:\n%s", width, h.m.View())
 		}
-		sep := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, "├") })
+		// The count separator follows the search line, the plain one
+		// precedes the legend.
+		search := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, "--namespace: ▏") })
+		if search < 0 || !strings.HasPrefix(lines[search+1], "├") || !strings.HasSuffix(lines[search+1], " 3/3 ─┤") {
+			t.Fatalf("width %d: no count separator below the search line:\n%s", width, h.m.View())
+		}
+		sep := slices.IndexFunc(lines, func(l string) bool { return strings.Trim(l, "├─┤") == "" })
 		if sep < 0 || !strings.Contains(lines[sep+1], "slot") {
 			t.Fatalf("width %d: no separator above the legend:\n%s", width, h.m.View())
 		}
@@ -1059,10 +1065,15 @@ func TestViewLegendAndVersion(t *testing.T) {
 		h.m.width = 80
 		lines := strings.Split(ansi.Strip(h.m.View()), "\n")
 		view := strings.Join(lines, "\n")
-		for _, s := range []string{"├", "cycle method", "accept"} {
+		for _, s := range []string{"cycle method", "accept"} {
 			if strings.Contains(view, s) == hide {
 				t.Errorf("hide %v: %q shown %v:\n%s", hide, s, !hide, view)
 			}
+		}
+		// The legend's separator is plain; the count separator stays.
+		legendSep := slices.ContainsFunc(lines, func(l string) bool { return strings.Trim(l, "├─┤") == "" })
+		if legendSep == hide || !strings.Contains(view, "─ 7/7 ─┤") {
+			t.Errorf("hide %v: legend separator %v, count separator %v:\n%s", hide, legendSep, strings.Contains(view, "7/7"), view)
 		}
 		last := lines[len(lines)-1]
 		if !strings.HasSuffix(last, "─ rx v0.4.0 ─╯") || ansi.StringWidth(last) != ansi.StringWidth(lines[0]) {

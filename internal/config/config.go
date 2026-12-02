@@ -56,6 +56,12 @@ type Config struct {
 	// Theme styles the editor. Roles the file doesn't mention keep their
 	// defaults.
 	Theme tui.Theme
+	// SearchKey is the history search widget's key binding
+	// (RX_SEARCH_KEY); empty leaves it unbound.
+	SearchKey string
+	// SearchKeys binds history search's actions. Actions the file doesn't
+	// mention keep their defaults.
+	SearchKeys tui.Keymap
 	// File is the config file that was read, or "" if there was none.
 	File string
 }
@@ -88,26 +94,33 @@ func Load(file string) (*Config, error) {
 	v := viper.New()
 	v.SetConfigFile(file)
 	v.SetConfigType("yaml")
-	defaults := tui.DefaultKeys()
-	settings := []string{"key", "log", "prompt", "complete", "rules", "focus", "focus_last", "legend", "height"}
+	defaults, searchDefaults := tui.DefaultKeys(), tui.DefaultSearchKeys()
+	settings := []string{"key", "log", "prompt", "complete", "rules", "focus", "focus_last", "legend", "height", "search.key"}
 	for a := range defaults {
 		settings = append(settings, "keys."+a)
+	}
+	for a := range searchDefaults {
+		settings = append(settings, "search.keys."+a)
 	}
 	for _, s := range settings {
 		_ = v.BindEnv(s, envName(s))
 	}
 
-	c := &Config{Key: DefaultKey, Prompt: tui.DefaultPrompt, Rules: tui.RulesLive, FocusLast: true, Legend: true, Keys: defaults, Theme: tui.DefaultTheme()}
+	c := &Config{Key: DefaultKey, Prompt: tui.DefaultPrompt, Rules: tui.RulesLive, FocusLast: true, Legend: true,
+		Keys: defaults, SearchKeys: searchDefaults, Theme: tui.DefaultTheme()}
 	if err := v.ReadInConfig(); err == nil {
 		c.File = file
 	} else if explicit || !errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("config %s: %w", file, err)
 	}
-	if err := checkKnown(v, defaults); err != nil {
+	if err := checkKnown(v, defaults, searchDefaults); err != nil {
 		return nil, fmt.Errorf("config %s: %w", file, err)
 	}
 	if v.IsSet("key") {
 		c.Key = v.GetString("key")
+	}
+	if v.IsSet("search.key") {
+		c.SearchKey = v.GetString("search.key")
 	}
 	if v.IsSet("log") {
 		c.Log = expandHome(v.GetString("log"))
@@ -163,6 +176,14 @@ func Load(file string) (*Config, error) {
 		}
 	}
 	if err := c.Keys.Validate(); err != nil {
+		return nil, fmt.Errorf("config %s: %w", file, err)
+	}
+	for a := range searchDefaults {
+		if k := "search.keys." + a; v.IsSet(k) {
+			c.SearchKeys[a] = keyList(v.Get(k))
+		}
+	}
+	if err := c.SearchKeys.ValidateSearch(); err != nil {
 		return nil, fmt.Errorf("config %s: %w", file, err)
 	}
 	if v.IsSet("theme") {
@@ -261,14 +282,24 @@ func themeStyle(v any) (tui.Style, error) {
 }
 
 // checkKnown reports settings in the file that rx doesn't know.
-func checkKnown(v *viper.Viper, actions tui.Keymap) error {
+func checkKnown(v *viper.Viper, actions, searchActions tui.Keymap) error {
 	keys := v.AllKeys()
 	sort.Strings(keys)
 	for _, k := range keys {
 		// The complete and theme sections are checked as they are loaded.
 		if k == "key" || k == "log" || k == "prompt" || k == "rules" || k == "focus" || k == "focus_last" || k == "legend" || k == "height" || k == "keys" ||
-			k == "complete" || strings.HasPrefix(k, "complete.") || k == "theme" || strings.HasPrefix(k, "theme.") {
+			k == "complete" || strings.HasPrefix(k, "complete.") || k == "theme" || strings.HasPrefix(k, "theme.") ||
+			k == "search" || k == "search.key" || k == "search.keys" {
 			continue
+		}
+		if a, ok := strings.CutPrefix(k, "search.keys."); ok {
+			if _, ok := searchActions[a]; !ok {
+				return fmt.Errorf("search.keys: unknown action %q", a)
+			}
+			continue
+		}
+		if strings.HasPrefix(k, "search.") {
+			return fmt.Errorf("unknown setting %q", k)
 		}
 		a, ok := strings.CutPrefix(k, "keys.")
 		if !ok {

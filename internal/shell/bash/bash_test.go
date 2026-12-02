@@ -20,7 +20,10 @@ func TestScript(t *testing.T) {
 	if s := Script(Options{Bin: "rx"}); strings.Contains(s, "_rx_key=") {
 		t.Error("no key should leave the widget's default")
 	}
-	for _, want := range []string{"bind -m", "-x", "READLINE_LINE", "mkfifo", "--shell bash"} {
+	if s := Script(Options{Bin: "rx", SearchKey: "^R"}); !strings.Contains(s, "_rx_search_key='^R'\n") {
+		t.Error("search key not baked in")
+	}
+	for _, want := range []string{"bind -m", "-x", "READLINE_LINE", "mkfifo", "--shell bash", "rx-search()"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("script missing %q", want)
 		}
@@ -429,6 +432,66 @@ func TestWidgetKeymaps(t *testing.T) {
 	}
 }
 
+// rx-search runs `rx search` on the line, which may be empty, through the
+// same loop as rx-edit, after flushing history. It is bound only when a
+// search key is configured, and not in vi-command, where Ctrl-R is redo.
+func TestWidgetSearch(t *testing.T) {
+	for _, tt := range []struct {
+		name, rc, key string
+		script        []string
+		want          string
+	}{
+		{"accept", "_rx_search_key='^R'; rx-bind", "\x12", []string{req("DONE", "13", "fixture alpha")}, "fixture alpha\n"},
+		{"RX_SEARCH_KEY", "RX_SEARCH_KEY='^Xs'; rx-bind", "\x18s", []string{req("DONE", "13", "fixture alpha")}, "fixture alpha\n"},
+		{"readline", `rx-bind '' '\C-xs'`, "\x18s", []string{req("DONE", "13", "fixture alpha")}, "fixture alpha\n"},
+		{"vi insert", "set -o vi; _rx_search_key='^R'; rx-bind", "\x12", []string{req("DONE", "13", "fixture alpha")}, "fixture alpha\n"},
+		{"run", "_rx_search_key='^R'; rx-bind", "\x12", []string{req("DONE", "13", "fixture alpha", "run")}, "fixture alpha\n"},
+		{"cancel", "_rx_search_key='^R'; rx-bind", "\x12", []string{req("CANCEL")}, "fixture b\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := fake(t, tt.script...)
+			s.rc(tt.rc + "\nbind 'set keyseq-timeout 200'")
+			steps := []string{"key:fixture b", "key:" + tt.key}
+			if tt.name == "run" {
+				steps = append(steps, "file:"+filepath.Join(s.dir, "ran"))
+			} else {
+				steps = append(steps, "sleep:0.3", "key:\r", "file:"+filepath.Join(s.dir, "ran"))
+			}
+			s.run(steps...)
+			if got := s.read("args"); got != "search --shell bash --cursor 9 -- fixture b\n" {
+				t.Errorf("rx args = %q", got)
+			}
+			if got := s.read("ran"); got != tt.want {
+				t.Errorf("ran %q, want %q", got, tt.want)
+			}
+			s.noise()
+			s.checkCleanedUp()
+		})
+	}
+
+	// An empty line is searched too, and this session's commands are in
+	// $HISTFILE by then.
+	s := newShell(t, "")
+	fakeRx, _ := filepath.Abs("../testdata/fake-rx")
+	s.write("script", req("DONE", "13", "fixture alpha")+"\n")
+	s.write("stub-rx", "#!/bin/sh\ncat \"$RX_HISTFILE\" >\"$RX_OUT/hist-at-start\" 2>/dev/null\nexec "+fakeRx+" \"$@\"\n")
+	s.rc("_rx_bin=" + s.dir + "/stub-rx; _rx_search_key='^R'; rx-bind")
+	s.run("key:fixture one\r", "file:"+filepath.Join(s.dir, "ran"), "key:\x12", "file:"+filepath.Join(s.dir, "args"), "sleep:0.3")
+	if got := s.read("args"); got != "search --shell bash --cursor 0 -- \n" {
+		t.Errorf("empty line: rx args = %q", got)
+	}
+	if got := s.read("hist-at-start"); !strings.Contains(got, "fixture one\n") {
+		t.Errorf("history when rx started = %q", got)
+	}
+
+	// Without a search key, Ctrl-R stays readline's own search.
+	s = fake(t, req("DONE", "13", "fixture alpha"))
+	s.run("key:\x12", "sleep:0.3", "key:\x07", "sleep:0.2")
+	if _, err := os.Stat(filepath.Join(s.dir, "args")); err == nil {
+		t.Error("rx ran without a search key")
+	}
+}
+
 // Failures are shown below the prompt instead of silently doing nothing.
 func TestWidgetErrorMessages(t *testing.T) {
 	tests := []struct {
@@ -463,10 +526,13 @@ func TestWidgetErrorMessages(t *testing.T) {
 
 func TestWidgetDoctor(t *testing.T) {
 	s := newShell(t, "true")
-	s.rc("set -o vi; rx-bind '^Xr'")
+	s.rc("set -o vi; rx-bind '^Xr' '^R'")
 	s.run("key:rx-doctor\r", "sleep:0.5")
 	tr := s.transcript()
-	for _, want := range []string{"editing mode vi", `vi-insert     "\C-x\C-x" "\C-xr"`, "log          " + s.dir + "/log"} {
+	for _, want := range []string{
+		"editing mode vi", `vi-insert    rx-edit "\C-x\C-x" "\C-xr"`, `vi-insert    rx-search "\C-r"`,
+		"vi-command   rx-edit", "log          " + s.dir + "/log",
+	} {
 		if !strings.Contains(tr, want) {
 			t.Errorf("rx-doctor output missing %q:\n%s", want, tr)
 		}
@@ -594,5 +660,25 @@ func TestWidgetEndToEnd(t *testing.T) {
 	s.run(append(steps, s.accept()...)...)
 	if got := s.read("ran"); got != "fixture b\n" {
 		t.Errorf("after cancel ran %q", got)
+	}
+
+	// History search: pick a line and run it with Ctrl-E, or open it in
+	// the editor, which still gets the shell's completion.
+	search := func() *shell {
+		s := setup()
+		s.write("hist", "#1700000000\nfixture beta\n#1700000100\nls -la\n")
+		s.rc("HISTTIMEFORMAT='%F '; history -c; history -r; _rx_search_key='^R'; rx-bind")
+		return s
+	}
+	s = search()
+	s.run("key:\x12", "expect:2/2", "key:bet", "expect:1/2", "key:\x05", "file:"+filepath.Join(s.dir, "ran"))
+	if got := s.read("ran"); got != "fixture beta\n" {
+		t.Errorf("search ran %q", got)
+	}
+	s = search()
+	steps = []string{"key:\x12", "expect:2/2", "key:bet", "expect:1/2", "key:\t", "expect:alpha", "key:alp", "key:\x0e", "expect:alpha", "key:\r", "sleep:0.3"}
+	s.run(append(steps, s.accept()...)...)
+	if got := s.read("ran"); got != "fixture alpha\n" {
+		t.Errorf("search then edit ran %q", got)
 	}
 }

@@ -15,8 +15,8 @@ func newInitCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "init SHELL",
 		Short: `Print the shell widget (eval "$(rx init zsh)", eval "$(rx init bash)" or rx init fish | source)`,
-		Long: `Print the shell widget. The key binding and log file come from the config
-file; RX_KEY and RX_LOG set in the shell override them.`,
+		Long: `Print the shell widget. The key bindings and log file come from the config
+file; RX_KEY, RX_SEARCH_KEY and RX_LOG set in the shell override them.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) != 1 {
 				return fmt.Errorf("usage: rx init %s", strings.Join(shell.Names(), "|"))
@@ -33,7 +33,7 @@ file; RX_KEY and RX_LOG set in the shell override them.`,
 			if err != nil {
 				bin = "rx"
 			}
-			fmt.Print(sh.Script(shell.ScriptOptions{Bin: bin, Key: c.Key, Log: c.Log}))
+			fmt.Print(sh.Script(shell.ScriptOptions{Bin: bin, Key: c.Key, Log: c.Log, SearchKey: c.SearchKey}))
 			return nil
 		},
 	}
