@@ -5,6 +5,7 @@
 # requests over the fifos; this widget answers completion requests with the
 # live shell's programmable completion (complete -F/-W/-C/...), so results
 # match what <Tab> would give. See internal/shell/proto for the protocol.
+# The rx-search widget runs `rx search` the same way.
 #
 # Needs bash 4.1 or newer (bind -x with READLINE_LINE, {fd} redirections).
 # Variables in functions that run completion functions are prefixed with
@@ -16,10 +17,11 @@ _rx_bin=${_rx_bin:-rx}
 _rx_w=
 
 # Readline sequences used internally. The user's key is bound to a macro
-# that types both: the first runs rx-edit, the second is rebound by rx-edit
-# to accept-line when the command should run right away, since a bind -x
-# command can't accept the line itself.
+# that types two: the first runs rx-edit (or rx-search), the second is
+# rebound by the widget to accept-line when the command should run right
+# away, since a bind -x command can't accept the line itself.
 _rx_seq_edit='\C-x\C-^e'
+_rx_seq_search='\C-x\C-^s'
 _rx_seq_after='\C-x\C-^a'
 
 # Escape for the line protocol: \ -> \\, newline -> \n, tab -> \t.
@@ -356,9 +358,11 @@ _rx_msg() {
   printf 'rx: %s\n' "$1" >&2
 }
 
-# The protocol loop: start rx, answer its requests, and leave the outcome in
-# _rx_done, _rx_ended, _rx_run and _rx_err.
+# _rx_session SUBCOMMAND: the protocol loop. Start `rx SUBCOMMAND`, answer
+# its requests, and leave the outcome in _rx_done, _rx_ended, _rx_run and
+# _rx_err.
 _rx_session() {
+  local _rx_sub=$1
   local _rx_d _rx_r= _rx_req _rx_a _rx_pid _rx_point=$READLINE_POINT
   local -a _rx_args
   if (( _rx_bytepoint )); then
@@ -379,7 +383,7 @@ _rx_session() {
   # exiting is seen as EOF below. Interactive bash announces background jobs
   # on its stderr even without job control, hence the outer redirection.
   {
-    "$_rx_bin" edit --shell bash --cursor "$_rx_point" -- "$READLINE_LINE" \
+    "$_rx_bin" "$_rx_sub" --shell bash --cursor "$_rx_point" -- "$READLINE_LINE" \
       <"$_rx_d/in" >"$_rx_d/out" 2>>"$_rx_log_file" &
   } 2>/dev/null
   _rx_pid=$!
@@ -427,6 +431,19 @@ rx-edit() {
     _rx_msg "nothing to edit"
     return 0
   fi
+  _rx_widget edit
+}
+
+# rx-search: search history for a command, starting with the line as the
+# query.
+rx-search() {
+  _rx_bindafter redraw-current-line
+  _rx_widget search
+}
+
+# _rx_widget SUBCOMMAND: runs `rx SUBCOMMAND` on the line and sets the line
+# from its result.
+_rx_widget() {
   if ! type -P -- "$_rx_bin" >/dev/null; then
     _rx_msg "binary not found: $_rx_bin"
     return 1
@@ -451,7 +468,7 @@ rx-edit() {
   [[ $- == *m* ]] && _rx_mon=1
   _rx_pipe=$(trap -p PIPE)
   set +m
-  _rx_session
+  _rx_session "$1"
   (( _rx_mon )) && set -m
   if [[ -n $_rx_pipe ]]; then
     eval "$_rx_pipe"
@@ -508,31 +525,45 @@ _rx_keyseq() {
   REPLY=$out
 }
 
-# rx-bind [key]: bind rx-edit in the emacs, vi-insert and vi-command
-# keymaps. Takes caret notation (^X^X) or readline syntax (\C-x\C-x).
+# rx-bind [key [search-key]]: bind rx-edit in the emacs, vi-insert and
+# vi-command keymaps, and rx-search, if it has a key, in emacs and vi-insert
+# (vi-command keeps its own Ctrl-R). Takes caret notation (^X^X) or
+# readline syntax (\C-x\C-x).
 rx-bind() {
-  local km
+  local km skey=${2:-${RX_SEARCH_KEY:-$_rx_search_key}}
   _rx_keyseq "${1:-${RX_KEY:-${_rx_key:-^X^X}}}"
   for km in emacs vi-insert vi-command; do
     bind -m "$km" -x "\"$_rx_seq_edit\": rx-edit"
     bind -m "$km" "\"$REPLY\": \"$_rx_seq_edit$_rx_seq_after\""
   done
+  if [[ -n $skey ]]; then
+    _rx_keyseq "$skey"
+    for km in emacs vi-insert; do
+      bind -m "$km" -x "\"$_rx_seq_search\": rx-search"
+      bind -m "$km" "\"$REPLY\": \"$_rx_seq_search$_rx_seq_after\""
+    done
+  fi
   _rx_bindafter redraw-current-line
 }
 
 # rx-doctor: rx's own checks plus the shell-side state rx can't see.
 rx-doctor() {
   "$_rx_bin" doctor --shell bash
-  local km l keys mode
+  local km l keys mode w seq
   mode=$(bind -v 2>/dev/null | grep -F 'editing-mode')
   printf '%s\n' "widget:" "  binary       $_rx_bin" "  editing mode ${mode##* }"
-  for km in emacs vi-insert vi-command; do
-    keys=
-    # Only the keys: the macro they type is internal.
-    while IFS= read -r l; do
-      keys+=" ${l%%: *}"
-    done < <(bind -m "$km" -s 2>/dev/null | grep -F "$_rx_seq_edit$_rx_seq_after")
-    printf '  %-12s %s\n' "$km" "${keys:- (not bound)}"
+  for w in rx-edit rx-search; do
+    seq=$_rx_seq_edit
+    [[ $w == rx-search ]] && seq=$_rx_seq_search
+    for km in emacs vi-insert vi-command; do
+      [[ $w == rx-search && $km == vi-command ]] && continue
+      keys=
+      # Only the keys: the macro they type is internal.
+      while IFS= read -r l; do
+        keys+=" ${l%%: *}"
+      done < <(bind -m "$km" -s 2>/dev/null | grep -F "$seq$_rx_seq_after")
+      printf '  %-12s %s%s\n' "$km" "$w" "${keys:- (not bound)}"
+    done
   done
   printf '  log          %s\n' "${RX_LOG:-${_rx_log:-${XDG_CACHE_HOME:-$HOME/.cache}/rx/rx.log}}"
 }

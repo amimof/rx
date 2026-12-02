@@ -5,7 +5,8 @@
 # and reads the answers from a fifo. _rx_serve runs inside the shell (fish
 # runs functions in pipelines in-process), so it answers completion requests
 # with the live shell's `complete -C`, as <Tab> would. See
-# internal/shell/proto for the protocol.
+# internal/shell/proto for the protocol. The rx-search binding runs
+# `rx search` the same way.
 #
 # Needs fish 3.4 or newer.
 
@@ -202,11 +203,26 @@ function _rx_msg
 end
 
 function rx-edit
-    set -l line (commandline | string collect -a)
-    if not string match -qr -- '\S' $line
+    if not string match -qr -- '\S' (commandline | string collect -a)
         _rx_msg "nothing to edit"
         return 0
     end
+    _rx_widget edit
+end
+
+# rx-search: search history for a command, starting with the command line
+# as the query.
+function rx-search
+    _rx_widget search
+end
+
+# _rx_widget SUBCOMMAND: runs `rx SUBCOMMAND` on the command line and sets
+# it from the result.
+function _rx_widget
+    set -l sub $argv[1]
+    # Passed quoted, so rx gets exactly one argument, also for an empty
+    # command line (which rx-search accepts).
+    set -l line (commandline | string collect)
     if not command -sq -- $_rx_bin
         _rx_msg "binary not found: $_rx_bin"
         return 1
@@ -257,7 +273,7 @@ function rx-edit
         # child to start before going on, and opening a fifo blocks until
         # the other end is opened too.
         /bin/sh -c 'f=$1; shift; exec "$@" <"$f"' rx $_rx_dir/req \
-            $_rx_bin edit --shell fish --cursor (commandline -C) -- $line 2>>$log | _rx_serve >$_rx_dir/req
+            $_rx_bin $sub --shell fish --cursor (commandline -C) -- "$line" 2>>$log | _rx_serve >$_rx_dir/req
         rm -rf -- $_rx_dir
     end
     set -e _rx_dir
@@ -293,9 +309,11 @@ function _rx_keyseq
     string unescape -- $k
 end
 
-# rx-bind [key]: bind rx-edit in the default and insert modes, which cover
-# emacs and vi. Takes caret notation (^X^X), fish escapes (\cx\cx) or fish 4
-# key names (ctrl-x,ctrl-x).
+# rx-bind [key [search-key]]: bind rx-edit in the default and insert modes,
+# which cover emacs and vi, and rx-search, if it has a key, in the same
+# modes except vi's normal mode (default with vi bindings), where Ctrl-R is
+# redo. Takes caret notation (^X^X), fish escapes (\cx\cx) or fish 4 key
+# names (ctrl-x,ctrl-x).
 function rx-bind
     set -l key '^X^X'
     if test -n "$argv[1]"
@@ -309,6 +327,21 @@ function rx-bind
     for m in default insert
         bind -M $m $seq rx-edit
     end
+    set -l skey
+    if test -n "$argv[2]"
+        set skey $argv[2]
+    else if test -n "$RX_SEARCH_KEY"
+        set skey $RX_SEARCH_KEY
+    else if set -q _rx_search_key
+        set skey $_rx_search_key
+    end
+    test -n "$skey"; or return 0
+    set seq (_rx_keyseq $skey)
+    set -l modes insert
+    test "$fish_key_bindings" = fish_vi_key_bindings; or set -a modes default
+    for m in $modes
+        bind -M $m $seq rx-search
+    end
 end
 
 # rx-doctor: rx's own checks plus the shell-side state rx can't see.
@@ -316,10 +349,12 @@ function rx-doctor
     $_rx_bin doctor --shell fish
     echo widget:
     printf '  %-12s %s\n' binary $_rx_bin 'key bindings' "$fish_key_bindings"
-    for m in default insert
-        set -l keys (bind -M $m | string match -r -- '^bind (?:-M \S+ )?(.*) rx-edit$' | string match -v -- 'bind *')
-        set -q keys[1]; or set keys '(not bound)'
-        printf '  %-12s %s\n' $m "$keys"
+    for w in rx-edit rx-search
+        for m in default insert
+            set -l keys (bind -M $m | string match -r -- '^bind (?:-M \S+ )?(.*) '$w'$' | string match -v -- 'bind *')
+            set -q keys[1]; or set keys '(not bound)'
+            printf '  %-12s %s %s\n' $m $w "$keys"
+        end
     end
     printf '  %-12s %s\n' log (_rx_logfile)
 end

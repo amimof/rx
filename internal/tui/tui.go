@@ -21,6 +21,7 @@ import (
 	"github.com/sahilm/fuzzy"
 
 	"github.com/amimof/rx/internal/engine"
+	"github.com/amimof/rx/internal/highlight"
 	"github.com/amimof/rx/internal/history"
 	"github.com/amimof/rx/internal/model"
 	"github.com/amimof/rx/internal/parse"
@@ -149,6 +150,10 @@ type styles struct {
 	link lipgloss.Style
 	// cursor marks the cursor in the search line in insert mode.
 	cursor lipgloss.Style
+	// History search: the highlighting of each kind of text, the matched
+	// characters and the selected row.
+	hl                    map[highlight.Kind]lipgloss.Style
+	plain, match, selLine lipgloss.Style
 }
 
 // newStyles draws t with r. Roles t doesn't mention use DefaultTheme.
@@ -157,7 +162,15 @@ func newStyles(r *lipgloss.Renderer, t Theme) styles {
 	for role, s := range t {
 		th[role] = s
 	}
+	hl := make(map[highlight.Kind]lipgloss.Style, len(hlRoles))
+	for k, role := range hlRoles {
+		hl[k] = th[role].style(r)
+	}
 	return styles{
+		hl:      hl,
+		plain:   r.NewStyle(),
+		match:   th[RoleMatch].style(r),
+		selLine: th[RoleSelLine].style(r),
 		focus:   th[RoleFocus].style(r),
 		dim:     th[RoleDim].style(r),
 		sel:     th[RoleSel].style(r),
@@ -1263,52 +1276,80 @@ func (m *Model) View() string {
 	if !m.o.HideLegend {
 		legend = m.legend(w)
 	}
-	// The borders, the search line and the status are always shown.
-	// With a configured height the list may fill it.
+	// The borders, the search line, the separator and the status are
+	// always shown. With a configured height the list may fill it.
 	rows := len(m.rows)
 	if m.o.Height.N <= 0 || m.limit() <= 0 {
 		rows = min(rows, listHeight)
 	}
-	np, nr, nl := m.fit(len(preview), rows, len(legend), 3+len(status))
+	np, nr, nl := m.fit(len(preview), rows, len(legend), 4+len(status))
 
-	body := window(preview, np, focusLine, w)
-	body = append(body, search)
+	head := append(window(preview, np, focusLine, w), search)
+	var list []string
 	start := 0
 	if m.sel >= nr {
 		start = m.sel - nr + 1
 	}
 	for i := start; i < len(m.rows) && i < start+nr; i++ {
-		body = append(body, m.renderRow(i))
+		list = append(list, m.renderRow(i))
 	}
-	body = append(body, status...)
-	return m.box(body, legend[:nl])
+	list = append(list, status...)
+	return m.box(head, list, legend[:nl], fmt.Sprintf("%d/%d", len(m.rows), len(m.cands)))
 }
+
+// frame is the box the editor and history search draw in: its styles, the
+// terminal size, the configured height and the version on its border.
+type frame struct {
+	st      styles
+	width   int
+	height  int // 0 if the terminal didn't report one
+	max     Height
+	version string
+}
+
+func (m *Model) frame() frame {
+	return frame{st: m.st, width: m.width, height: m.height, max: m.o.Height, version: m.o.Version}
+}
+
+func (m *Model) limit() int { return m.frame().limit() }
+
+func (m *Model) fit(preview, rows, legend, fixed int) (int, int, int) {
+	return m.frame().fit(preview, rows, legend, fixed)
+}
+
+func (m *Model) innerWidth() int { return m.frame().innerWidth() }
+
+func (m *Model) box(head, list, legend []string, count string) string {
+	return m.frame().box(head, list, legend, count)
+}
+
+func (m *Model) bottom(n int) string { return m.frame().bottom(n) }
 
 // limit returns the most lines the view may take: the terminal height,
 // lowered to Options.Height, or 0 for no limit. A percentage of an unknown
 // terminal height sets none.
-func (m *Model) limit() int {
-	h := m.o.Height
+func (f frame) limit() int {
+	h := f.max
 	switch {
 	case h.N <= 0:
-		return m.height
+		return f.height
 	case h.Percent:
-		if m.height <= 0 {
+		if f.height <= 0 {
 			return 0
 		}
-		return max(m.height*h.N/100, 1)
-	case m.height <= 0:
+		return max(f.height*h.N/100, 1)
+	case f.height <= 0:
 		return h.N
 	}
-	return min(h.N, m.height)
+	return min(h.N, f.height)
 }
 
 // fit returns how many preview lines, list rows and legend lines fit in
 // limit, given that fixed lines are always shown. It shrinks the list to 3
 // rows, then drops the legend, then shrinks the list to 1 row, then clips
 // the preview, keeping at least a line of it.
-func (m *Model) fit(preview, rows, legend, fixed int) (int, int, int) {
-	limit := m.limit()
+func (f frame) fit(preview, rows, legend, fixed int) (int, int, int) {
+	limit := f.limit()
 	if limit <= 0 {
 		return preview, rows, legend
 	}
@@ -1353,44 +1394,57 @@ func window(lines []string, n, focus, w int) []string {
 }
 
 // innerWidth is the width of the text inside the box.
-func (m *Model) innerWidth() int {
-	return max(m.width-4, 10)
+func (f frame) innerWidth() int {
+	return max(f.width-4, 10)
 }
 
-// box draws a rounded border around body and legend, with a separator
-// joined to the border between them. Lines are padded or truncated to fit.
-func (m *Model) box(body, legend []string) string {
-	w := m.innerWidth()
+// box draws a rounded border around head (the preview and the input
+// line), list (the suggestions and status lines) and legend. A separator
+// joined to the border, with count near its right end, divides head from
+// list; another divides list from legend. Lines are padded or truncated to
+// fit.
+func (f frame) box(head, list, legend []string, count string) string {
+	w := f.innerWidth()
 	bar := strings.Repeat("─", w+2)
-	side := m.st.border.Render("│")
+	side := f.st.border.Render("│")
 	line := func(s string) string {
 		s = ansi.Truncate(s, w, "…")
 		return side + " " + s + strings.Repeat(" ", max(w-ansi.StringWidth(s), 0)) + " " + side
 	}
-	out := []string{m.st.border.Render("╭" + bar + "╮")}
-	for _, s := range body {
+	out := []string{f.st.border.Render("╭" + bar + "╮")}
+	for _, s := range head {
+		out = append(out, line(s))
+	}
+	out = append(out, f.edge("├", "┤", w+2, count))
+	for _, s := range list {
 		out = append(out, line(s))
 	}
 	if len(legend) > 0 {
-		out = append(out, m.st.border.Render("├"+bar+"┤"))
+		out = append(out, f.st.border.Render("├"+bar+"┤"))
 		for _, s := range legend {
 			out = append(out, line(s))
 		}
 	}
-	out = append(out, m.bottom(w+2))
+	out = append(out, f.bottom(w+2))
 	return strings.Join(out, "\n")
 }
 
 // bottom returns the bottom border, n columns between the corners, with
 // the version label near its right end if it fits.
-func (m *Model) bottom(n int) string {
-	label := versionLabel(m.o.Version)
+func (f frame) bottom(n int) string {
+	return f.edge("╰", "╯", n, versionLabel(f.version))
+}
+
+// edge returns a horizontal border line between the corners left and
+// right, n columns between them, with label dimmed near its right end if
+// it fits.
+func (f frame) edge(left, right string, n int, label string) string {
 	lw := ansi.StringWidth(label)
 	if label == "" || lw+4 > n {
-		return m.st.border.Render("╰" + strings.Repeat("─", n) + "╯")
+		return f.st.border.Render(left + strings.Repeat("─", n) + right)
 	}
-	return m.st.border.Render("╰"+strings.Repeat("─", n-lw-3)+" ") +
-		m.st.dim.Render(label) + m.st.border.Render(" ─╯")
+	return f.st.border.Render(left+strings.Repeat("─", n-lw-3)+" ") +
+		f.st.dim.Render(label) + f.st.border.Render(" ─"+right)
 }
 
 // versionLabel returns the label for version v: "rx v0.4.0" for "0.4.0"
@@ -1405,23 +1459,32 @@ func versionLabel(v string) string {
 	return "rx " + v
 }
 
+// renderRow draws a candidate as history search draws a line: the value
+// with its matched characters marked, its description dimmed after it, and
+// its sources at the far right. The selected row has a background across
+// the whole width.
 func (m *Model) renderRow(i int) string {
 	r := m.rows[i]
-	cursor := "  "
-	val := r.value
-	if i == m.sel {
-		cursor = m.st.sel.Render("> ")
-		val = m.st.sel.Render(val)
-	}
-	line := cursor + val
-	extra := r.desc
+	sel := i == m.sel
+	w := m.innerWidth()
+	right := ""
 	if len(r.sources) > 0 {
-		extra = strings.TrimSpace(extra + "  [" + strings.Join(r.sources, ",") + "]")
+		right = "[" + strings.Join(r.sources, ",") + "]"
 	}
-	if extra != "" {
-		line += "  " + m.st.dim.Render(truncate(extra, max(m.innerWidth()-lipgloss.Width(line)-2, 10)))
+	left := m.st.paintText(r.value, nil, matchSet(r.matched), sel, true)
+	if r.desc != "" {
+		// What is left after the marker, the value and the sources, each
+		// with a gap before it. The description is cut short to fit.
+		room := w - 2 - ansi.StringWidth(left) - 2
+		if right != "" {
+			room -= ansi.StringWidth(right) + 2
+		}
+		if room >= 4 {
+			bg := m.st.onRow(sel)
+			left += bg(m.st.plain).Render("  ") + bg(m.st.dim).Render(ansi.Truncate(firstLine(r.desc), room, "…"))
+		}
 	}
-	return line
+	return m.st.listRow(w, sel, left, right)
 }
 
 // kindStyle is the color of a slot of kind k in the preview.
@@ -1617,12 +1680,4 @@ func (m *Model) legend(w int) []string {
 func firstLine(s string) string {
 	s, _, _ = strings.Cut(s, "\n")
 	return s
-}
-
-func truncate(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n-1]) + "…"
 }

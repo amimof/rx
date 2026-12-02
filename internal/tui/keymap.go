@@ -36,6 +36,8 @@ const (
 	// search with a cursor to edit it in place. Pressed again, it applies
 	// the edit.
 	ActInsert = "insert"
+	// ActEdit opens the slot editor on the line picked in history search.
+	ActEdit = "edit"
 )
 
 // Keymap maps editor actions to the keys that trigger them. Keys are named
@@ -65,10 +67,33 @@ func DefaultKeys() Keymap {
 	}
 }
 
+// DefaultSearchKeys returns the default keymap of history search.
+func DefaultSearchKeys() Keymap {
+	return Keymap{
+		ActAccept: {"enter"},
+		ActRun:    {"ctrl+e"},
+		ActCancel: {"ctrl+c"},
+		ActBack:   {"esc"},
+		ActUp:     {"up", "ctrl+p"},
+		ActDown:   {"down", "ctrl+n"},
+		ActClear:  {"ctrl+u", "ctrl+w"},
+		ActEdit:   {"tab"},
+	}
+}
+
 // Validate reports unknown actions, keys that are empty or reserved for
 // typing a search, and keys bound to more than one action.
 func (k Keymap) Validate() error {
-	known := DefaultKeys()
+	return k.validate(DefaultKeys(), "keys")
+}
+
+// ValidateSearch is Validate for the history search keymap, whose settings
+// are under search.keys.
+func (k Keymap) ValidateSearch() error {
+	return k.validate(DefaultSearchKeys(), "search.keys")
+}
+
+func (k Keymap) validate(known Keymap, section string) error {
 	actions := make([]string, 0, len(k))
 	for a := range k {
 		actions = append(actions, a)
@@ -77,17 +102,17 @@ func (k Keymap) Validate() error {
 	bound := map[string]string{}
 	for _, a := range actions {
 		if _, ok := known[a]; !ok {
-			return fmt.Errorf("keys: unknown action %q", a)
+			return fmt.Errorf("%s: unknown action %q", section, a)
 		}
 		for _, key := range k[a] {
 			switch {
 			case key == "":
-				return fmt.Errorf("keys.%s: empty key", a)
+				return fmt.Errorf("%s.%s: empty key", section, a)
 			case key == " " || key == "space" || utf8.RuneCountInString(key) == 1:
-				return fmt.Errorf("keys.%s: %q is used for typing", a, key)
+				return fmt.Errorf("%s.%s: %q is used for typing", section, a, key)
 			}
 			if b, ok := bound[key]; ok && b != a {
-				return fmt.Errorf("keys: %q is bound to both %s and %s", key, b, a)
+				return fmt.Errorf("%s: %q is bound to both %s and %s", section, key, b, a)
 			}
 			bound[key] = a
 		}
@@ -196,6 +221,22 @@ func (k Keymap) zoomHelpItems() []string {
 	add("apply", ActAccept)
 	add("undo", ActUndo)
 	add("discard", ActBack)
+	return parts
+}
+
+// searchHelpItems returns the help line's entries in history search.
+func (k Keymap) searchHelpItems() []string {
+	var parts []string
+	add := func(desc string, actions ...string) {
+		if it := k.item(desc, actions...); it != "" {
+			parts = append(parts, it)
+		}
+	}
+	add("pick", ActUp, ActDown)
+	add("accept", ActAccept)
+	add("run", ActRun)
+	add("edit", ActEdit)
+	add("cancel", ActBack)
 	return parts
 }
 

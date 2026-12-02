@@ -22,9 +22,13 @@
 // Invocation:
 //
 //	rx edit --shell <name> --cursor N -- BUFFER
+//	rx search --shell <name> --cursor N -- BUFFER
 //
 // N is in the shell's cursor unit (characters or bytes, see shell.Shell);
-// the cursor in DONE uses the same unit.
+// the cursor in DONE uses the same unit. search takes BUFFER, which may be
+// empty, as its query and ignores N; when the user opens the picked line in
+// the editor, the session continues as for edit. Before search the widget
+// should write the session's history to RX_HISTFILE, as it does for edit.
 //
 // Messages, one per line, fields separated by tabs. Each field is escaped
 // with Escape: \ becomes \\, newline \n and tab \t; any other escaped

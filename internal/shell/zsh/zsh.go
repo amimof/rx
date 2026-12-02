@@ -20,6 +20,9 @@ type Options struct {
 	// Log is the default log file, overridden by RX_LOG. Empty keeps the
 	// widget's default.
 	Log string
+	// SearchKey is the default key binding of history search, overridden
+	// by RX_SEARCH_KEY. Empty leaves it unbound.
+	SearchKey string
 }
 
 // Script returns the widget script with o baked in.
@@ -31,6 +34,9 @@ func Script(o Options) string {
 	}
 	if o.Log != "" {
 		fmt.Fprintf(&b, "typeset -g _rx_log=%s\n", shellQuote(o.Log))
+	}
+	if o.SearchKey != "" {
+		fmt.Fprintf(&b, "typeset -g _rx_search_key=%s\n", shellQuote(o.SearchKey))
 	}
 	return b.String() + script
 }

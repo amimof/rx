@@ -71,7 +71,7 @@ rx-doctor
 | Key | Action |
 |---|---|
 | `Tab` / `Shift+Tab` | Next / previous slot |
-| Type | Type a value. Matching suggestions are listed, but only an exact match is picked, so what you typed is used. On `+ flag`, the best match is picked |
+| Type | Type a value. Matching suggestions are listed, with the matched characters underlined, but only an exact match is picked, so what you typed is used. On `+ flag`, the best match is picked |
 | `↑` `↓` | Pick a value, `↑` from the top goes back to what you typed |
 | `Ctrl+N` / `Ctrl+P` | Same as `↓` / `↑` |
 | `Enter` | Put the command back in the prompt |
@@ -89,6 +89,34 @@ rx-doctor
 | `Ctrl+<key>` / `Alt+<key>` | Plugin shortcuts, e.g. `Ctrl+A` toggles `--all-namespaces` for kubectl |
 
 The last slot, **+ flag**, lets you add a new flag. All of these keys except plugin shortcuts can be changed in the [config file](#configuration).
+
+## History search
+
+rx can also replace your shell's reverse history search. It is off until you give it a key, e.g. Ctrl-R, in the [config file](#configuration):
+
+```yaml
+search:
+  key: "^R"
+```
+
+or with `RX_SEARCH_KEY='^R'` before the `eval` line. Open a new shell after changing it. Press the key and a list of your history opens below the prompt, most recent first, with what you had typed as the search. Typing narrows it with fuzzy matching, so `kgpn` finds `kubectl get pods -n production`. Matches are ranked by how well they match, then by how often and how recently you ran them. The selected command is shown in full above the search, and the line below the search shows how many commands match out of all of them. The editor shows the same count for the focused slot's suggestions.
+
+Commands are colored by their syntax, like [zsh-syntax-highlighting](https://github.com/zsh-users/zsh-syntax-highlighting) does in the prompt: command names, precommands such as `sudo`, keywords, options, strings, variables, substitutions, operators, redirections, assignments, globs and comments. The coloring comes from the text alone, so unlike zsh-syntax-highlighting it doesn't mark commands that don't exist. Matched characters are bold and underlined, and the selected row has a background.
+
+| Key | Action |
+|---|---|
+| Type | Search |
+| `↑` `↓` / `Ctrl+P` `Ctrl+N` | Pick a command |
+| `Enter` | Put the command in the prompt |
+| `Ctrl+E` | Put the command in the prompt and run it |
+| `Tab` | Open the command in the editor, to change its slots before putting it in the prompt |
+| `Ctrl+U` / `Ctrl+W` | Clear the search |
+| `Esc` | Clear the search, press again to cancel |
+| `Ctrl+C` | Cancel |
+
+Enter with nothing matching puts the search itself in the prompt. Tab is the shortcut for "find a command, then change its namespace": the editor opens on the picked command as if you had pressed Ctrl-X Ctrl-X on it, with shell completion working as usual.
+
+The keys are set under `search.keys`, separately from the editor's, with the actions `accept`, `run`, `edit`, `cancel`, `back`, `up`, `down` and `clear`. The search uses the editor's `prompt`, `theme`, `height` and `legend` settings. It reads the same history file as the editor. In zsh, rx writes the session's new commands to `$HISTFILE` first (`fc -AI`) unless `INC_APPEND_HISTORY` or `SHARE_HISTORY` already does. In bash it runs `history -a` and in fish `history save`, as it does for the editor. Ctrl-R is only bound in emacs and vi insert mode, so vi's command mode keeps it as redo.
 
 ## Configuration
 
@@ -121,6 +149,10 @@ keys:                      # editor keys; a list replaces that action's defaults
   zoom:      [ctrl+f]       # edit one part of the focused value
   insert:    [alt+i]        # edit the focused value in place with a cursor
   quote:     [ctrl+y]       # cycle how the focused value is quoted
+search:                    # history search
+  key: ""                  # key that opens it, e.g. "^R"; empty leaves it unbound
+  keys:                    # its keys, as above
+    edit: [tab]            # open the picked command in the editor
 theme:                     # editor colors; a role replaces that role's default
   flag:   "#5f87ff"        # a string sets only the text color
   value:  { fg: 2, bold: true }
@@ -167,11 +199,11 @@ Ctrl-Y (`quote`) changes how the focused value is quoted, as one edit: `'single'
 
 rx keeps a value's quoting when you edit it: `-m "msg"` becomes `-m "new"`, not `-m new`. A value with an expansion such as `$NS` is quoted as written, so `'$NS'` and `"\$NS"` no longer expand it.
 
-Theme roles are `head` (the command word), `flag`, `value` (a flag's value), `arg` (positional arguments), `sel` (the selected candidate), `spinner` (shown while candidates load), `dim` (descriptions, status and the help line), `err`, `border`, `prompt`, `focus` (the `=` between a focused flag and its value) and `link` (slots linked to the focused one). A role takes `fg` and `bg` colors, either an ANSI color number `0`–`255` or hex `#rgb`/`#rrggbb`, and `bold`, `italic`, `faint`, `underline` and `reverse`. Roles you don't list keep their default look. The focused slot is always shown reversed. Hex colors are approximated on terminals with fewer colors, and `NO_COLOR` turns colors off.
+Theme roles are `head` (the command word), `flag`, `value` (a flag's value), `arg` (positional arguments), `sel` (the `>` marker of the selected row), `sel-line` (the selected row's background), `match` (characters the search matched, drawn on top of their color), `spinner` (shown while candidates load), `dim` (descriptions, sources, status and the help line), `err`, `border`, `prompt`, `focus` (the `=` between a focused flag and its value) and `link` (slots linked to the focused one). [History search](#history-search) adds the highlighting roles `hl-command`, `hl-precommand`, `hl-keyword`, `hl-option`, `hl-string`, `hl-variable`, `hl-subst`, `hl-operator`, `hl-redirect`, `hl-assign`, `hl-glob` and `hl-comment`. A role takes `fg` and `bg` colors, either an ANSI color number `0`–`255` or hex `#rgb`/`#rrggbb`, and `bold`, `italic`, `faint`, `underline` and `reverse`. Roles you don't list keep their default look. The focused slot is always shown reversed. Hex colors are approximated on terminals with fewer colors, and `NO_COLOR` turns colors off.
 
-Environment variables override the file: `RX_KEY`, `RX_LOG`, `RX_PROMPT`, `RX_RULES`, `RX_FOCUS`, `RX_FOCUS_LAST`, `RX_LEGEND`, `RX_HEIGHT`, and `RX_COMPLETE` and `RX_KEYS_<ACTION>` with a comma-separated list, e.g. `RX_COMPLETE=history,shell` or `RX_KEYS_NEXT_SLOT=tab,ctrl+b`. The theme can only be set in the file.
+Environment variables override the file: `RX_KEY`, `RX_SEARCH_KEY`, `RX_LOG`, `RX_PROMPT`, `RX_RULES`, `RX_FOCUS`, `RX_FOCUS_LAST`, `RX_LEGEND`, `RX_HEIGHT`, and `RX_COMPLETE`, `RX_KEYS_<ACTION>` and `RX_SEARCH_KEYS_<ACTION>` with a comma-separated list, e.g. `RX_COMPLETE=history,shell` or `RX_KEYS_NEXT_SLOT=tab,ctrl+b`. The theme can only be set in the file.
 
-`key` and `log` are baked into the widget by `rx init`, so changes take effect in new shells. To use a different key than Ctrl-X Ctrl-X without the config file, set `RX_KEY` before the `eval` line, or call `rx-bind` after it. The key is written in caret notation (`^X^X`, `^[r` for Alt+r), which every shell accepts. bash also takes readline syntax (`\C-x\C-x`), and fish its own escapes (`\cx\cx`) and, from fish 4, key names (`ctrl-x,ctrl-x`). The default replaces the `exchange-point-and-mark` binding of zsh and bash in emacs mode; pick another key if you use it.
+`key`, `search.key` and `log` are baked into the widget by `rx init`, so changes take effect in new shells. `rx-bind [key [search-key]]` rebinds both in the current shell. To use a different key than Ctrl-X Ctrl-X without the config file, set `RX_KEY` before the `eval` line, or call `rx-bind` after it. The key is written in caret notation (`^X^X`, `^[r` for Alt+r), which every shell accepts. bash also takes readline syntax (`\C-x\C-x`), and fish its own escapes (`\cx\cx`) and, from fish 4, key names (`ctrl-x,ctrl-x`). The default replaces the `exchange-point-and-mark` binding of zsh and bash in emacs mode; pick another key if you use it.
 
 ```sh
 RX_KEY='^[r'     # Alt+r

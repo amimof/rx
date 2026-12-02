@@ -94,6 +94,39 @@ keys:
 	}
 }
 
+func TestSearch(t *testing.T) {
+	dir := home(t)
+	c, err := Load("")
+	if err != nil || c.SearchKey != "" || !slices.Equal(c.SearchKeys[tui.ActEdit], []string{"tab"}) {
+		t.Fatalf("defaults: search key %q, keys %v, err %v", c.SearchKey, c.SearchKeys, err)
+	}
+	write(t, filepath.Join(dir, "rx", "config.yaml"), `
+search:
+  key: "^R"
+  keys:
+    edit: [ctrl+x]
+    run: []
+`)
+	if c, err = Load(""); err != nil {
+		t.Fatal(err)
+	}
+	if c.SearchKey != "^R" || !slices.Equal(c.SearchKeys[tui.ActEdit], []string{"ctrl+x"}) || len(c.SearchKeys[tui.ActRun]) != 0 {
+		t.Fatalf("file: search key %q, keys %v", c.SearchKey, c.SearchKeys)
+	}
+	// The editor's keys are separate: tab still moves between slots.
+	if !slices.Equal(c.Keys[tui.ActNextSlot], []string{"tab"}) || !slices.Equal(c.SearchKeys[tui.ActAccept], []string{"enter"}) {
+		t.Fatalf("next-slot %v, search accept %v", c.Keys[tui.ActNextSlot], c.SearchKeys[tui.ActAccept])
+	}
+	t.Setenv("RX_SEARCH_KEY", "^[r")
+	t.Setenv("RX_SEARCH_KEYS_EDIT", "ctrl+o,alt+e")
+	if c, err = Load(""); err != nil {
+		t.Fatal(err)
+	}
+	if c.SearchKey != "^[r" || !slices.Equal(c.SearchKeys[tui.ActEdit], []string{"ctrl+o", "alt+e"}) {
+		t.Fatalf("env: search key %q, edit %v", c.SearchKey, c.SearchKeys[tui.ActEdit])
+	}
+}
+
 func TestPrompt(t *testing.T) {
 	dir := home(t)
 	write(t, filepath.Join(dir, "rx", "config.yaml"), "prompt: '$'\n")
@@ -249,11 +282,15 @@ theme:
   arg: 13
   sel: { fg: "#fa0", bg: 236, bold: false, underline: true }
   border: {}
+  hl-command: { fg: 10, bold: true }
+  sel-line: { bg: "#303030" }
 `)
 	if c, err = Load(""); err != nil {
 		t.Fatal(err)
 	}
 	want := tui.DefaultTheme()
+	want[tui.RoleHlCommand] = tui.Style{Fg: "10", Bold: true}
+	want[tui.RoleSelLine] = tui.Style{Bg: "#303030"}
 	want[tui.RoleFlag] = tui.Style{Fg: "#5f87ff"}
 	want[tui.RoleArg] = tui.Style{Fg: "13"}
 	want[tui.RoleSel] = tui.Style{Fg: "#fa0", Bg: "236", Underline: true}
@@ -285,6 +322,7 @@ func TestInvalid(t *testing.T) {
 		{"keys: { yank: [ctrl+y] }\n", `unknown action "yank"`},
 		{"key: [\n", "config"},
 		{"theme: { nope: '1' }\n", `theme: unknown role "nope"`},
+		{"theme: { hl-nope: '1' }\n", `theme: unknown role "hl-nope"`},
 		{"theme: { flag: { colour: '1' } }\n", `theme.flag: unknown attribute "colour"`},
 		{"theme: { flag: { bold: yes-please } }\n", "theme.flag: bold: want true or false"},
 		{"theme: { flag: red }\n", `theme.flag.fg: invalid color "red"`},
@@ -302,6 +340,10 @@ func TestInvalid(t *testing.T) {
 		{"height: tall\n", `height: want a number`},
 		{"height: 150%\n", `height: want a number`},
 		{"height: 0%\n", `height: want a number`},
+		{"search: { nope: 1 }\n", `unknown setting "search.nope"`},
+		{"search: { keys: { link: [ctrl+q] } }\n", `search.keys: unknown action "link"`},
+		{"search: { keys: { edit: [enter] } }\n", `search.keys: "enter" is bound to both accept and edit`},
+		{"search: { keys: { edit: [e] } }\n", `search.keys.edit: "e" is used for typing`},
 	} {
 		dir := home(t)
 		write(t, filepath.Join(dir, "rx", "config.yaml"), tt.yaml)

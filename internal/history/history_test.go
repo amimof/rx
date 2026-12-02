@@ -179,6 +179,47 @@ func TestIndexAliasToWrapper(t *testing.T) {
 	}
 }
 
+func TestCommands(t *testing.T) {
+	x := Build([]Entry{
+		{Cmd: "ls -la", Time: 1700000000},
+		{Cmd: "git status", Time: 1700000100},
+		{Cmd: "  ls -la ", Time: 1700000200},
+		{Cmd: "", Time: 1700000250},
+		{Cmd: "for f in a b; do\necho $f\ndone", Time: 1700000300},
+	}, classifier(t))
+	got := x.Commands(time.Unix(1700002000, 0))
+	want := []struct {
+		cmd   string
+		count int
+		last  int64
+	}{
+		{"for f in a b; do\necho $f\ndone", 1, 1700000300},
+		{"ls -la", 2, 1700000200},
+		{"git status", 1, 1700000100},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %+v", got)
+	}
+	for i, w := range want {
+		if got[i].Cmd != w.cmd || got[i].Count != w.count || got[i].Last != w.last || got[i].Score <= 0 {
+			t.Errorf("line %d = %+v, want %+v", i, got[i], w)
+		}
+	}
+}
+
+func TestCommandsNoTimes(t *testing.T) {
+	// Plain bash history has no times; file order is the recency.
+	es, _ := ReadBash(strings.NewReader("ls\ngit status\nls\nmake\n"))
+	got := Build(es, classifier(t)).Commands(time.Now())
+	var cmds []string
+	for _, l := range got {
+		cmds = append(cmds, l.Cmd)
+	}
+	if strings.Join(cmds, ",") != "make,ls,git status" {
+		t.Fatalf("got %q", cmds)
+	}
+}
+
 func TestLoadCache(t *testing.T) {
 	dir := t.TempDir()
 	hf := filepath.Join(dir, "hist")
@@ -212,6 +253,9 @@ func TestLoadCache(t *testing.T) {
 	}
 	if c := x.Candidates("kubectl", "namespace", time.Now()); c[0].Value != "production" || c[0].Count != 3 {
 		t.Fatalf("after append = %+v", c)
+	}
+	if ls := x.Commands(time.Now()); ls[0].Cmd != "k get pods -n production" || len(ls) != 13 {
+		t.Fatalf("lines after append = %d, first %+v", len(ls), ls[0])
 	}
 
 	// Rewriting the file (e.g. history dedup) forces a full rebuild.
