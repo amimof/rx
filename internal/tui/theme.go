@@ -33,15 +33,16 @@ const (
 	RoleBorder = "border"
 	// RolePrompt is the symbol before the command.
 	RolePrompt = "prompt"
-	// RoleFocus is the separator between the focused flag and its value.
+	// RoleFocus is the separator between the focused flag and its value,
+	// drawn on the active slot's highlight.
 	RoleFocus = "focus"
 	// RoleLink is a slot linked to the focused one in the preview.
 	RoleLink = "link"
 	// RoleMatch marks the characters a history search matched, on top of
 	// their highlighting.
 	RoleMatch = "match"
-	// RoleSelLine is the selected row of history search, on top of its
-	// highlighting.
+	// RoleSelLine is the background of the selected row of a list, and of
+	// the slot being edited in the editor's command line.
 	RoleSelLine = "sel-line"
 )
 
@@ -102,7 +103,7 @@ func DefaultTheme() Theme {
 		RoleErr:     {Fg: "1"},
 		RoleBorder:  {Fg: "240", Faint: true},
 		RolePrompt:  {Bold: true},
-		RoleFocus:   {Reverse: true},
+		RoleFocus:   {},
 		RoleLink:    {Underline: true},
 		RoleMatch:   {Bold: true, Underline: true},
 		RoleSelLine: {Bg: "236"},

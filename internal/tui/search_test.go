@@ -157,18 +157,21 @@ func TestSearchView(t *testing.T) {
 			t.Errorf("view lacks %q:\n%s", want, view)
 		}
 	}
-	// The selected multi-line command is shown whole above the search.
+	// As in fzf: the input line first, then the separator with the count,
+	// then the list. The picked command isn't shown above.
 	lines := strings.Split(view, "\n")
-	if !strings.Contains(lines[1], "for f in a b; do") || !strings.Contains(lines[2], "echo $f") || !strings.Contains(lines[3], "done") {
-		t.Errorf("preview:\n%s", view)
+	if strings.TrimRight(lines[1], " │") != "│ ▏" || !strings.HasPrefix(lines[2], "├─ history ─") || !strings.HasSuffix(lines[2], "─ 5/5 ─┤") {
+		t.Errorf("input line and separator:\n%s", view)
 	}
-	// The search line, then the separator with the count, then the list.
-	if strings.TrimRight(lines[4], " │") != "│ history: ▏" || !strings.HasPrefix(lines[5], "├") || !strings.HasSuffix(lines[5], "─ 5/5 ─┤") {
-		t.Errorf("search line and separator:\n%s", view)
-	}
-	if !strings.Contains(lines[6], "git status") {
+	if !strings.Contains(lines[3], "git status") {
 		t.Errorf("list doesn't follow the separator:\n%s", view)
 	}
+	s.o.Prompt = DefaultPrompt
+	s.press(typ("git"))
+	if l := strings.Split(ansi.Strip(s.View()), "\n")[1]; strings.TrimRight(l, " │") != "│ "+DefaultPrompt+" git▏" {
+		t.Errorf("prompt line = %q", l)
+	}
+	s.press(key(tea.KeyCtrlU))
 	for _, l := range lines {
 		if ansi.StringWidth(l) != 60 {
 			t.Errorf("line %q is %d wide", l, ansi.StringWidth(l))
@@ -260,10 +263,6 @@ func TestSearchHighlight(t *testing.T) {
 		t.Fatalf("reference colors: command %v, option %v, sel-line bg %v", command.Fg, option.Fg, selBg)
 	}
 
-	// The preview is highlighted.
-	if c := cellAt(t, view, "", "kubectl"); !sameColor(c.Fg, command.Fg) {
-		t.Errorf("preview command fg = %v, want %v", c.Fg, command.Fg)
-	}
 	// Rows are highlighted; the selected one has the background, others
 	// don't.
 	for _, tt := range []struct {
@@ -279,7 +278,7 @@ func TestSearchHighlight(t *testing.T) {
 		{"echo $f", command.Fg, nil},
 		{"$f", styleOf(s.st.hl[highlight.Variable]).Fg, nil},
 	} {
-		c := cellAt(t, view, "history:", tt.text)
+		c := cellAt(t, view, "─ history ─", tt.text)
 		if !sameColor(c.Fg, tt.fg) || !sameColor(c.Bg, tt.bg) {
 			t.Errorf("%q: fg %v bg %v, want fg %v bg %v", tt.text, c.Fg, c.Bg, tt.fg, tt.bg)
 		}
@@ -300,18 +299,18 @@ func TestSearchHighlight(t *testing.T) {
 
 	// Matched characters are marked on top of their color.
 	s = colorSearch("kgp", nil)
-	c := cellAt(t, s.View(), "history:", "kubectl")
+	c := cellAt(t, s.View(), "─ history ─", "kubectl")
 	if c.UlStyle == cellbuf.NoUnderline || !sameColor(c.Fg, command.Fg) {
 		t.Errorf("matched k: underline %v fg %v, want underlined in %v", c.UlStyle, c.Fg, command.Fg)
 	}
-	if c := cellAt(t, s.View(), "history:", "ubectl"); c.UlStyle != cellbuf.NoUnderline {
+	if c := cellAt(t, s.View(), "─ history ─", "ubectl"); c.UlStyle != cellbuf.NoUnderline {
 		t.Errorf("unmatched u is underlined")
 	}
 
 	// The theme sets the colors.
 	s = colorSearch("", Theme{RoleHlOption: {Fg: "9"}})
 	want := styleOf(s.st.hl[highlight.Option]).Fg
-	if c := cellAt(t, s.View(), "history:", "-n"); !sameColor(c.Fg, want) || sameColor(want, option.Fg) {
+	if c := cellAt(t, s.View(), "─ history ─", "-n"); !sameColor(c.Fg, want) || sameColor(want, option.Fg) {
 		t.Errorf("themed option fg = %v, want %v", c.Fg, want)
 	}
 }
