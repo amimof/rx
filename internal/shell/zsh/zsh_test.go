@@ -443,7 +443,10 @@ func TestWidgetSearchFlushesHistory(t *testing.T) {
 			t.Fatal(err)
 		}
 		s.rc("HISTSIZE=100 SAVEHIST=100\n" + tt.opts + "\n_rx_bin=" + s.dir + "/rx; _rx_search_key='^R'; rx-bind")
-		s.run(append(append([]string{"key:fixture one"}, s.accept()...), "key:\x12", "file:"+filepath.Join(s.dir, "args"), "sleep:0.2")...)
+		// Wait for the next prompt: a key sent while the command still runs
+		// reaches the tty in canonical mode, where ^R is reprint and never
+		// gets to zle.
+		s.run(append(append([]string{"key:fixture one"}, s.accept()...), "expect:> ", "key:\x12", "file:"+filepath.Join(s.dir, "args"), "sleep:0.2")...)
 		if got := s.read("hist-at-start"); strings.Contains(got, "fixture one") != tt.want {
 			t.Errorf("%q: history when rx started = %q", tt.opts, got)
 		}
