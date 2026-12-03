@@ -5,12 +5,10 @@ import (
 	"io"
 	"os"
 	"sort"
-	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
-	"github.com/charmbracelet/x/cellbuf"
 	"github.com/sahilm/fuzzy"
 
 	"github.com/amimof/rx/internal/highlight"
@@ -222,22 +220,15 @@ func (s *Search) frame() frame {
 	return frame{st: s.st, width: s.width, height: s.height, max: s.o.Height, version: s.o.Version}
 }
 
-// View renders the selected line, the search line and the matches in a box,
-// with the key legend below. The selected line is shown whole, wrapped, so
-// long and multi-line commands can be read before they are picked.
+// View renders the input line and the matches in a box, as fzf does, with
+// the key legend below.
 func (s *Search) View() string {
 	if s.quitting {
 		return ""
 	}
 	f := s.frame()
 	w := f.innerWidth()
-	line := s.paint(s.picked(), nil, false, false)
-	if s.o.Prompt != "" {
-		line = s.st.prompt.Render(s.o.Prompt) + " " + line
-	}
-	preview := strings.Split(cellbuf.Wrap(line, w, ""), "\n")
-
-	search := s.st.head.Bold(true).Render("history:") + " " + s.query + "▏"
+	search := promptLine(s.st, s.o.Prompt, s.query+"▏")
 
 	var status []string
 	if len(s.rows) == 0 {
@@ -256,9 +247,9 @@ func (s *Search) View() string {
 		rows = min(rows, listHeight)
 	}
 	// The borders, the search line and the separator are always shown.
-	np, nr, nl := f.fit(len(preview), rows, len(legend), 4+len(status))
+	_, nr, nl := f.fit(0, rows, len(legend), 4+len(status))
 
-	head := append(window(preview, np, 0, w), search)
+	head := []string{search}
 	var list []string
 	start := 0
 	if s.sel >= nr {
@@ -268,7 +259,7 @@ func (s *Search) View() string {
 		list = append(list, s.renderRow(i, w))
 	}
 	list = append(list, status...)
-	return f.box(head, list, legend[:nl], fmt.Sprintf("%d/%d", len(s.rows), len(s.o.Lines)))
+	return f.box(head, list, legend[:nl], s.st.head.Bold(true).Render("history"), fmt.Sprintf("%d/%d", len(s.rows), len(s.o.Lines)))
 }
 
 // renderRow draws a match on one line, highlighted, with newlines shown as

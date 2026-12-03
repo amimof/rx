@@ -63,6 +63,9 @@ type Options struct {
 	// Version is shown on the bottom border, e.g. "rx v0.4.0"; empty
 	// shows none.
 	Version string
+	// Shell is the shell whose syntax the command is highlighted in: zsh,
+	// bash or fish.
+	Shell string
 }
 
 // When plugin rules run.
@@ -154,6 +157,22 @@ type styles struct {
 	// characters and the selected row.
 	hl                    map[highlight.Kind]lipgloss.Style
 	plain, match, selLine lipgloss.Style
+	// active marks the slot being edited in the editor's command line with
+	// the selected row's style (sel-line).
+	active lipgloss.Style
+}
+
+// onActive puts s on the active slot's highlight.
+func (st styles) onActive(s lipgloss.Style) lipgloss.Style { return s.Inherit(st.active) }
+
+// cursorIn returns the style of the insert-mode cursor in text drawn with
+// s, the active slot's style: reversed, or plain where a theme made s
+// reversed.
+func cursorIn(s lipgloss.Style) lipgloss.Style {
+	if s.GetReverse() {
+		return s.Reverse(false)
+	}
+	return s.UnsetBackground().Reverse(true)
 }
 
 // newStyles draws t with r. Roles t doesn't mention use DefaultTheme.
@@ -167,6 +186,7 @@ func newStyles(r *lipgloss.Renderer, t Theme) styles {
 		hl[k] = th[role].style(r)
 	}
 	return styles{
+		active:  th[RoleSelLine].style(r),
 		hl:      hl,
 		plain:   r.NewStyle(),
 		match:   th[RoleMatch].style(r),
@@ -249,6 +269,9 @@ type Model struct {
 	zoom *zoomState
 	// insert is set while the query is edited at a cursor (ActInsert).
 	insert *insertState
+	// hlLine and hlKinds are the last command line highlighted.
+	hlLine  string
+	hlKinds []highlight.Kind
 
 	keys Keymap
 	act  map[string]string // key -> action
@@ -1232,6 +1255,8 @@ func (m *Model) View() string {
 	preview := strings.Split(cellbuf.Wrap(line, w, ""), "\n")
 	focusLine := strings.Count(cellbuf.Wrap(line[:focusEnd], w, ""), "\n")
 
+	// The slot being edited is named on the separator below the input
+	// line, which holds only what the user types, as in fzf.
 	label := "+ flag"
 	ls := m.st.flag
 	if !m.onAddSlot() {
@@ -1252,7 +1277,7 @@ func (m *Model) View() string {
 		label += " [insert]"
 		query = withCursor(m.query, len(string([]rune(m.query)[:m.insert.cur])), lipgloss.NewStyle(), m.st.cursor)
 	}
-	search := ls.Bold(true).Render(label+":") + " " + query
+	search := m.promptLine(query)
 
 	var status []string
 	switch {
@@ -1294,7 +1319,19 @@ func (m *Model) View() string {
 		list = append(list, m.renderRow(i))
 	}
 	list = append(list, status...)
-	return m.box(head, list, legend[:nl], fmt.Sprintf("%d/%d", len(m.rows), len(m.cands)))
+	return m.box(head, list, legend[:nl], ls.Bold(true).Render(label), fmt.Sprintf("%d/%d", len(m.rows), len(m.cands)))
+}
+
+// promptLine returns the input line: the prompt symbol, if any, then query.
+func (m *Model) promptLine(query string) string {
+	return promptLine(m.st, m.o.Prompt, query)
+}
+
+func promptLine(st styles, prompt, query string) string {
+	if prompt == "" {
+		return query
+	}
+	return st.prompt.Render(prompt) + " " + query
 }
 
 // frame is the box the editor and history search draw in: its styles, the
@@ -1319,8 +1356,8 @@ func (m *Model) fit(preview, rows, legend, fixed int) (int, int, int) {
 
 func (m *Model) innerWidth() int { return m.frame().innerWidth() }
 
-func (m *Model) box(head, list, legend []string, count string) string {
-	return m.frame().box(head, list, legend, count)
+func (m *Model) box(head, list, legend []string, lead, count string) string {
+	return m.frame().box(head, list, legend, lead, count)
 }
 
 func (m *Model) bottom(n int) string { return m.frame().bottom(n) }
@@ -1398,12 +1435,12 @@ func (f frame) innerWidth() int {
 	return max(f.width-4, 10)
 }
 
-// box draws a rounded border around head (the preview and the input
-// line), list (the suggestions and status lines) and legend. A separator
-// joined to the border, with count near its right end, divides head from
-// list; another divides list from legend. Lines are padded or truncated to
-// fit.
-func (f frame) box(head, list, legend []string, count string) string {
+// box draws a rounded border around head (the editor's command and the
+// input line), list (the suggestions and status lines) and legend. A
+// separator joined to the border, with lead near its left end and count
+// near its right end, divides head from list; another divides list from
+// legend. Lines are padded or truncated to fit.
+func (f frame) box(head, list, legend []string, lead, count string) string {
 	w := f.innerWidth()
 	bar := strings.Repeat("─", w+2)
 	side := f.st.border.Render("│")
@@ -1415,7 +1452,7 @@ func (f frame) box(head, list, legend []string, count string) string {
 	for _, s := range head {
 		out = append(out, line(s))
 	}
-	out = append(out, f.edge("├", "┤", w+2, count))
+	out = append(out, f.edge("├", "┤", w+2, lead, count))
 	for _, s := range list {
 		out = append(out, line(s))
 	}
@@ -1432,19 +1469,37 @@ func (f frame) box(head, list, legend []string, count string) string {
 // bottom returns the bottom border, n columns between the corners, with
 // the version label near its right end if it fits.
 func (f frame) bottom(n int) string {
-	return f.edge("╰", "╯", n, versionLabel(f.version))
+	return f.edge("╰", "╯", n, "", versionLabel(f.version))
 }
 
 // edge returns a horizontal border line between the corners left and
-// right, n columns between them, with label dimmed near its right end if
-// it fits.
-func (f frame) edge(left, right string, n int, label string) string {
+// right, n columns between them. lead, already styled, goes near its left
+// end and label, dimmed, near its right end. label wins when space is
+// short: lead is cut with … or left out, then label.
+func (f frame) edge(left, right string, n int, lead, label string) string {
+	bar := func(k int) string { return f.st.border.Render(strings.Repeat("─", k)) }
 	lw := ansi.StringWidth(label)
-	if label == "" || lw+4 > n {
-		return f.st.border.Render(left + strings.Repeat("─", n) + right)
+	if label != "" && lw+4 > n {
+		label, lw = "", 0
 	}
-	return f.st.border.Render(left+strings.Repeat("─", n-lw-3)+" ") +
-		f.st.dim.Render(label) + f.st.border.Render(" ─"+right)
+	// The right end: " label ─┤", or "─┤" alone.
+	end := f.st.border.Render(right)
+	endW := 0
+	if label != "" {
+		end = " " + f.st.dim.Render(label) + " " + bar(1) + end
+		endW = lw + 3
+	}
+	// The left end: "├─ lead ", with at least one ─ before the right end.
+	start := f.st.border.Render(left)
+	startW := 0
+	if lead != "" {
+		if room := n - endW - 4; room >= 3 {
+			lead = ansi.Truncate(lead, room, "…")
+			start += bar(1) + " " + lead + " "
+			startW = 3 + ansi.StringWidth(lead)
+		}
+	}
+	return start + bar(n-startW-endW) + end
 }
 
 // versionLabel returns the label for version v: "rx v0.4.0" for "0.4.0"
@@ -1495,23 +1550,39 @@ func (m *Model) kindStyle(k model.Kind) lipgloss.Style {
 	return m.st.flag
 }
 
-// preview renders the command with the selected candidate applied, slots
-// colored by kind and the focused slot highlighted.
+// preview renders the command with the selected candidate applied,
+// highlighted by syntax and with the focused slot marked.
 func (m *Model) preview() string {
 	line, _ := m.previewFocus()
 	return line
 }
 
+// previewPart is a part of the preview: the command word, a slot or a
+// placeholder. text is its share of the command, which is highlighted as
+// a whole; placeholders have none.
+type previewPart struct {
+	text  string
+	paint func(kinds []highlight.Kind) string
+}
+
 // previewFocus returns the preview and the byte offset in it where the
 // focused slot ends. In live mode it shows the pending edit with the rules
-// applied.
+// applied. The command is highlighted by syntax, as in history search, and
+// the slot states (focused, linked, zoomed, the insert cursor) are drawn on
+// top. Placeholders such as <name> and +flag keep their slot's kind color.
 func (m *Model) previewFocus() (string, int) {
 	cmd, focus := m.cmd, m.focus
 	p := m.pending()
 	if p != nil {
 		cmd, focus = p.cmd, p.focus
 	}
-	parts := []string{m.st.head.Render(cmd.Head.Raw)}
+	placeholder := func(st lipgloss.Style, s string) previewPart {
+		return previewPart{paint: func([]highlight.Kind) string { return st.Render(s) }}
+	}
+	head := cmd.Head.Raw
+	parts := []previewPart{{text: head, paint: func(k []highlight.Kind) string {
+		return m.st.paintRuns(head, k, func(int) int { return 0 }, func(k highlight.Kind, _ int) lipgloss.Style { return m.st.kindStyle(k) }, false)
+	}}}
 	focusPart := 0
 	for i, s := range cmd.Slots {
 		focused := i == focus
@@ -1521,77 +1592,141 @@ func (m *Model) previewFocus() (string, int) {
 		}
 		if focused && p != nil && p.flag {
 			// The flag being added, as typed.
-			parts = append(parts, m.st.flag.Reverse(true).Render(m.value()))
+			parts = append(parts, m.slotPart("", "", m.value(), true, false, -1, -1, -1))
 			focusPart = len(parts) - 1
 			continue
 		}
 		name, sep, val := slotParts(s)
 		if name+sep+val == "" {
 			if focused {
-				parts = append(parts, m.kindStyle(s.Kind).Reverse(true).Render("<"+s.Label+">"))
+				parts = append(parts, placeholder(m.st.onActive(m.kindStyle(s.Kind)), "<"+s.Label+">"))
 				focusPart = len(parts) - 1
 			}
 			continue
 		}
-		cur := -1
+		cur, lo, hi := -1, -1, -1
 		if focused {
 			cur = m.insertOffset(val)
+			if m.zoom != nil {
+				lo, hi = m.zoomRange(val)
+			}
 		}
-		if focused && m.zoom != nil {
-			lo, hi := m.zoomRange(val)
-			parts = append(parts, m.renderZoomed(s.Kind, name, sep, val, lo, hi, cur))
-		} else {
-			parts = append(parts, m.renderSlot(s.Kind, name, sep, val, focused, linked, cur))
-		}
+		parts = append(parts, m.slotPart(name, sep, val, focused, linked, cur, lo, hi))
 		if focused {
 			focusPart = len(parts) - 1
 		}
 	}
 	if m.onAddSlot() && (p == nil || !p.flag) {
-		v := "+flag"
 		if mv := m.value(); mv != "" {
-			v = mv
+			parts = append(parts, m.slotPart("", "", mv, true, false, -1, -1, -1))
+		} else {
+			parts = append(parts, placeholder(m.st.onActive(m.st.flag), "+flag"))
 		}
-		parts = append(parts, m.st.flag.Reverse(true).Render(v))
 		focusPart = len(parts) - 1
 	}
-	line := strings.Join(parts, " ")
-	end := len(strings.Join(parts[:focusPart+1], " "))
-	if m.o.Prompt != "" {
-		prompt := m.st.prompt.Render(m.o.Prompt) + " "
-		line, end = prompt+line, len(prompt)+end
+
+	// Highlight the command text of all parts at once, so each part is
+	// colored in context, e.g. a value after a pipe as a command.
+	var texts []string
+	for _, pt := range parts {
+		if pt.text != "" {
+			texts = append(texts, pt.text)
+		}
 	}
+	kinds := m.highlight(strings.Join(texts, " "))
+	at := 0
+	rendered := make([]string, len(parts))
+	for i, pt := range parts {
+		if pt.text == "" {
+			rendered[i] = pt.paint(nil)
+			continue
+		}
+		rendered[i] = pt.paint(kinds[at : at+len(pt.text)])
+		at += len(pt.text) + 1
+	}
+	line := strings.Join(rendered, " ")
+	end := len(strings.Join(rendered[:focusPart+1], " "))
 	return line, end
 }
 
-// renderSlot colors a slot's flag name and value, reversed if focused and
-// in the link style if linked to the focused slot. In insert mode, the
-// cursor at byte cur of the value is not reversed; -1 shows none.
-func (m *Model) renderSlot(k model.Kind, name, sep, val string, focused, linked bool, cur int) string {
-	ns, vs, ss := m.st.flag, m.st.value, lipgloss.NewStyle()
-	if k == model.Positional {
-		vs = m.st.arg
+// highlight returns the kind of each byte of the command line, keeping the
+// last result, since most keys don't change the command.
+func (m *Model) highlight(line string) []highlight.Kind {
+	if m.hlLine != line || m.hlKinds == nil {
+		m.hlLine, m.hlKinds = line, highlight.Line(line, m.o.Shell)
 	}
-	if focused {
-		ns, vs, ss = ns.Reverse(true), vs.Reverse(true), m.st.focus
+	return m.hlKinds
+}
+
+// slotPart returns the preview part of a slot: its flag name, separator and
+// value in their syntax colors, on the active highlight if focused and in
+// the link style if linked to the focused slot. cur is the insert-mode
+// cursor's byte in val, -1 for none. While zoomed in, bytes lo to hi of val
+// are the zoomed part, on the active highlight, and the rest of the slot is
+// underlined; lo is -1 when not zoomed.
+func (m *Model) slotPart(name, sep, val string, focused, linked bool, cur, lo, hi int) previewPart {
+	text := name + sep + val
+	vstart := len(name) + len(sep)
+	zoomed := lo >= 0
+	// A cursor after the zoomed part shows only at the end of val, so it
+	// doesn't look like a space in the value.
+	if zoomed && (cur < lo || cur > hi || cur == hi && hi != len(val)) {
+		cur = -1
 	}
-	if linked {
-		ns, vs, ss = m.st.link.Inherit(ns), m.st.link.Inherit(vs), m.st.link
+	const (
+		inSep = 1 << iota
+		inVal
+		inPart
+		atCursor
+	)
+	group := func(b int) int {
+		g := 0
+		switch {
+		case b >= vstart:
+			g |= inVal
+			if zoomed && b-vstart >= lo && b-vstart < hi {
+				g |= inPart
+			}
+		case b >= len(name):
+			g |= inSep
+		}
+		if cur >= 0 && b == vstart+cur {
+			g |= atCursor
+		}
+		return g
 	}
-	var out string
-	if name != "" {
-		out += ns.Render(name)
+	style := func(k highlight.Kind, g int) lipgloss.Style {
+		s := m.st.kindStyle(k)
+		switch {
+		case zoomed && g&inPart != 0:
+			s = m.st.onActive(s)
+		case zoomed && g&inSep == 0:
+			s = s.Underline(true)
+		case zoomed:
+		case focused:
+			if g&inSep != 0 {
+				s = m.st.focus.Inherit(s)
+			}
+			s = m.st.onActive(s)
+		case linked:
+			s = m.st.link.Inherit(s)
+		}
+		if g&atCursor != 0 {
+			s = cursorIn(s)
+		}
+		return s
 	}
-	if sep != "" {
-		out += ss.Render(sep)
-	}
-	switch {
-	case focused && cur >= 0:
-		out += withCursor(val, cur, vs, vs.Reverse(false))
-	case val != "":
-		out += vs.Render(val)
-	}
-	return out
+	return previewPart{text: text, paint: func(kinds []highlight.Kind) string {
+		out := m.st.paintRuns(text, kinds, group, style, false)
+		if cur == len(val) {
+			g := inVal
+			if zoomed {
+				g |= inPart
+			}
+			out += cursorIn(style(highlight.None, g)).Render(" ")
+		}
+		return out
+	}}
 }
 
 // slotParts splits a slot's rendered text into the flag name, the

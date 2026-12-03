@@ -193,7 +193,7 @@ func TestInsertNoValue(t *testing.T) {
 	}
 }
 
-// TestInsertView checks the cursor in the preview and the search line, and
+// TestInsertView checks the cursor in the command and the input line, and
 // that the legend shows only insert mode's keys.
 func TestInsertView(t *testing.T) {
 	h := newHarness(t, "curl -X POST http://localhost:7878", nil)
@@ -217,13 +217,16 @@ func TestInsertView(t *testing.T) {
 			rev = append(rev, b.String())
 		}
 	}
-	// The value is reversed but for the cursor on 7; in the search line,
-	// only the cursor is.
-	if want := []string{"http://localhost:878", "7"}; !slices.Equal(rev, want) {
+	// The cursor on 7 is reversed in the command and in the input line;
+	// the rest of the value is on the active highlight.
+	if want := []string{"7", "7"}; !slices.Equal(rev, want) {
 		t.Errorf("reversed = %q, want %q", rev, want)
 	}
+	if got := activeText(t, h); got != "http://localhost:878" {
+		t.Errorf("highlighted = %q", got)
+	}
 	plain := ansi.Strip(view)
-	for _, want := range []string{"url [insert]: http://localhost:7878", "M-b/M-f word", "M-i/enter apply", "esc discard"} {
+	for _, want := range []string{"├─ url [insert] ─", "│ http://localhost:7878", "M-b/M-f word", "M-i/enter apply", "esc discard"} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("no %q in view:\n%s", want, plain)
 		}

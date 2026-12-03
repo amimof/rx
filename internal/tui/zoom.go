@@ -4,9 +4,7 @@ import (
 	"slices"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 
-	"github.com/amimof/rx/internal/model"
 	"github.com/amimof/rx/internal/part"
 )
 
@@ -163,38 +161,6 @@ func (m *Model) loadZoom() {
 	}
 	m.merge(z.split.Parts[z.at].Text, "", "current", 0, len(vals))
 	m.filter()
-}
-
-// renderZoomed renders the focused slot while zoomed in: the zoomed part,
-// bytes lo to hi of val, reversed and the rest underlined. In insert mode,
-// the cursor at byte cur of val, if in the part, is not reversed.
-func (m *Model) renderZoomed(k model.Kind, name, sep, val string, lo, hi, cur int) string {
-	ns, vs := m.st.flag, m.st.value
-	if k == model.Positional {
-		vs = m.st.arg
-	}
-	ul := vs.Underline(true)
-	var out string
-	if name != "" {
-		out += ns.Underline(true).Render(name)
-	}
-	if sep != "" {
-		out += lipgloss.NewStyle().Render(sep)
-	}
-	if val[:lo] != "" {
-		out += ul.Render(val[:lo])
-	}
-	// A cursor after the part shows as a cell only at the end of val, so it
-	// doesn't look like a space in the value.
-	if cur >= lo && (cur < hi || cur == len(val)) {
-		out += withCursor(val[lo:hi], cur-lo, vs.Reverse(true), vs)
-	} else if val[lo:hi] != "" {
-		out += vs.Reverse(true).Render(val[lo:hi])
-	}
-	if val[hi:] != "" {
-		out += ul.Render(val[hi:])
-	}
-	return out
 }
 
 // zoomRange returns the bytes of the zoomed part in val, the focused slot's

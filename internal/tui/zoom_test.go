@@ -9,7 +9,6 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/charmbracelet/x/cellbuf"
 	"github.com/muesli/termenv"
 
 	"github.com/amimof/rx/internal/history"
@@ -165,8 +164,8 @@ func TestZoomQuoted(t *testing.T) {
 	h.want(`curl -H 'Content-Type: text/plain' https://localhost:7878/compute/v2/servers -k`)
 }
 
-// TestZoomView checks that only the zoomed part is reversed, inside the
-// quotes, and that the search line and legend show zoom.
+// TestZoomView checks that only the zoomed part is highlighted, inside the
+// quotes, and that the separator and legend show zoom.
 func TestZoomView(t *testing.T) {
 	h := newHarness(t, zoomCurl, nil)
 	h.focusKey("header")
@@ -175,21 +174,11 @@ func TestZoomView(t *testing.T) {
 	r.SetColorProfile(termenv.ANSI256)
 	h.m.st = newStyles(r, nil)
 	h.m.width = 120
-	view := h.m.View()
-	buf := cells(view, 120)
-	var rev strings.Builder
-	for y := range buf.Height() {
-		for x := range 120 {
-			if c := buf.Cell(x, y); c != nil && c.Style.Attrs.Contains(cellbuf.ReverseAttr) {
-				rev.WriteRune(c.Rune)
-			}
-		}
+	if got := activeText(t, h); got != "application" {
+		t.Errorf("highlighted = %q", got)
 	}
-	if rev.String() != "application" {
-		t.Errorf("reversed = %q", rev.String())
-	}
-	plain := ansi.Strip(view)
-	for _, want := range []string{"--header › part[1]:", "tab/s-tab part", "^f zoom out", "esc discard"} {
+	plain := ansi.Strip(h.m.View())
+	for _, want := range []string{"├─ --header › part[1] ─", "tab/s-tab part", "^f zoom out", "esc discard"} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("no %q in view:\n%s", want, plain)
 		}

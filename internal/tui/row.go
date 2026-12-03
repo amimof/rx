@@ -54,36 +54,54 @@ func matchSet(offsets []int) map[int]bool {
 	return m
 }
 
+// kindStyle returns the highlighting style of kind k.
+func (st styles) kindStyle(k highlight.Kind) lipgloss.Style {
+	if s, ok := st.hl[k]; ok {
+		return s
+	}
+	return st.plain
+}
+
 // paintText renders text with the highlighting kinds, one per byte, or
 // plain if kinds is nil. Matched bytes get the match style on top, and on
 // the selected row every character gets its background. With oneLine,
 // newlines are shown as ↵.
 func (st styles) paintText(text string, kinds []highlight.Kind, matched map[int]bool, sel, oneLine bool) string {
-	style := func(k highlight.Kind, hit bool) lipgloss.Style {
-		s, ok := st.hl[k]
-		if !ok {
-			s = st.plain
+	group := func(b int) int {
+		if matched[b] {
+			return 1
 		}
-		if hit {
+		return 0
+	}
+	style := func(k highlight.Kind, g int) lipgloss.Style {
+		s := st.kindStyle(k)
+		if g == 1 {
 			s = st.match.Inherit(s)
 		}
 		return st.onRow(sel)(s)
 	}
+	return st.paintRuns(text, kinds, group, style, oneLine)
+}
+
+// paintRuns renders text with the highlighting kinds, one per byte, or
+// plain if kinds is nil. group sorts bytes into groups, such as matched or
+// not, and style draws a kind in a group. Runs of characters with the same
+// kind and group are rendered together; a character's kind and group are
+// those of its first byte. Newlines end a run, since lipgloss pads
+// multi-line text into a block. With oneLine, they are shown as ↵.
+func (st styles) paintRuns(text string, kinds []highlight.Kind, group func(b int) int, style func(highlight.Kind, int) lipgloss.Style, oneLine bool) string {
 	kindAt := func(b int) highlight.Kind {
-		if kinds == nil {
+		if b >= len(kinds) {
 			return highlight.None
 		}
 		return kinds[b]
 	}
-	// Runs of characters with the same kind and match are rendered
-	// together. A character's kind and match are those of its first byte.
-	// Newlines end a run, since lipgloss pads multi-line text into a block.
 	var sb, run strings.Builder
 	var runKind highlight.Kind
-	runHit := false
+	runGroup := 0
 	flush := func() {
 		if run.Len() > 0 {
-			sb.WriteString(style(runKind, runHit).Render(run.String()))
+			sb.WriteString(style(runKind, runGroup).Render(run.String()))
 			run.Reset()
 		}
 	}
@@ -91,16 +109,17 @@ func (st styles) paintText(text string, kinds []highlight.Kind, matched map[int]
 		if c == '\n' {
 			flush()
 			if oneLine {
-				sb.WriteString(style(highlight.None, false).Render("↵ "))
+				sb.WriteString(style(highlight.None, group(b)).Render("↵ "))
 			} else {
 				sb.WriteByte('\n')
 			}
 			continue
 		}
-		if run.Len() > 0 && (kindAt(b) != runKind || matched[b] != runHit) {
+		k, g := kindAt(b), group(b)
+		if run.Len() > 0 && (k != runKind || g != runGroup) {
 			flush()
 		}
-		runKind, runHit = kindAt(b), matched[b]
+		runKind, runGroup = k, g
 		run.WriteRune(c)
 	}
 	flush()

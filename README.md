@@ -27,7 +27,7 @@ History search gets you close, but then you still have to edit the namespace, th
 
 1. Type or recall a command, e.g. `find /var/log -name "*.log" -mtime -1`.
 2. Press **Ctrl-X Ctrl-X**. A small editor opens below your prompt.
-3. Press **Tab** to move between slots. Type a value, or pick one of the suggestions with **↓**.
+3. Press **Tab** to move between slots. The slot you're on is highlighted in the command at the top, and its name is shown above the suggestions. Type a value after the `❯`, or pick one of the suggestions with **↓**.
 4. Press **Enter**. The edited command is put back in your prompt. Press Enter again to run it.
 
 Suggestions come from:
@@ -99,9 +99,9 @@ search:
   key: "^R"
 ```
 
-or with `RX_SEARCH_KEY='^R'` before the `eval` line. Open a new shell after changing it. Press the key and a list of your history opens below the prompt, most recent first, with what you had typed as the search. Typing narrows it with fuzzy matching, so `kgpn` finds `kubectl get pods -n production`. Matches are ranked by how well they match, then by how often and how recently you ran them. The selected command is shown in full above the search, and the line below the search shows how many commands match out of all of them. The editor shows the same count for the focused slot's suggestions.
+or with `RX_SEARCH_KEY='^R'` before the `eval` line. Open a new shell after changing it. Press the key and a list of your history opens below the prompt, most recent first, with what you had typed as the search. Typing narrows it with fuzzy matching, so `kgpn` finds `kubectl get pods -n production`. Matches are ranked by how well they match, then by how often and how recently you ran them. As in fzf, the search is typed after the prompt symbol at the top, and the line below it shows how many commands match out of all of them. The editor shows the same count for the focused slot's suggestions.
 
-Commands are colored by their syntax, like [zsh-syntax-highlighting](https://github.com/zsh-users/zsh-syntax-highlighting) does in the prompt: command names, precommands such as `sudo`, keywords, options, strings, variables, substitutions, operators, redirections, assignments, globs and comments. The coloring comes from the text alone, so unlike zsh-syntax-highlighting it doesn't mark commands that don't exist. Matched characters are bold and underlined, and the selected row has a background.
+Commands are colored by their syntax, here and in the editor's command line, like [zsh-syntax-highlighting](https://github.com/zsh-users/zsh-syntax-highlighting) does in the prompt: command names, precommands such as `sudo`, keywords, options, strings, variables, substitutions, operators, redirections, assignments, globs and comments. The coloring comes from the text alone, so unlike zsh-syntax-highlighting it doesn't mark commands that don't exist. Matched characters are bold and underlined, and the selected row has a background.
 
 | Key | Action |
 |---|---|
@@ -125,7 +125,7 @@ rx reads `~/.config/rx/config.yaml` (or `$XDG_CONFIG_HOME/rx/config.yaml`, or th
 ```yaml
 key: "^X^X"                # key that opens rx, in caret notation
 log: ~/.cache/rx/rx.log    # widget log file
-prompt: "❯"                # symbol before the command in the editor; "" for none
+prompt: "❯"                # symbol before what you type; "" for none
 complete: auto             # completion sources, or a list of them; plugins may replace it
 rules: live                # when plugin rules run: live, commit or off
 focus: last                # start on the slot last edited, for commands whose plugin sets no focus
@@ -199,7 +199,7 @@ Ctrl-Y (`quote`) changes how the focused value is quoted, as one edit: `'single'
 
 rx keeps a value's quoting when you edit it: `-m "msg"` becomes `-m "new"`, not `-m new`. A value with an expansion such as `$NS` is quoted as written, so `'$NS'` and `"\$NS"` no longer expand it.
 
-Theme roles are `head` (the command word), `flag`, `value` (a flag's value), `arg` (positional arguments), `sel` (the `>` marker of the selected row), `sel-line` (the selected row's background), `match` (characters the search matched, drawn on top of their color), `spinner` (shown while candidates load), `dim` (descriptions, sources, status and the help line), `err`, `border`, `prompt`, `focus` (the `=` between a focused flag and its value) and `link` (slots linked to the focused one). [History search](#history-search) adds the highlighting roles `hl-command`, `hl-precommand`, `hl-keyword`, `hl-option`, `hl-string`, `hl-variable`, `hl-subst`, `hl-operator`, `hl-redirect`, `hl-assign`, `hl-glob` and `hl-comment`. A role takes `fg` and `bg` colors, either an ANSI color number `0`–`255` or hex `#rgb`/`#rrggbb`, and `bold`, `italic`, `faint`, `underline` and `reverse`. Roles you don't list keep their default look. The focused slot is always shown reversed. Hex colors are approximated on terminals with fewer colors, and `NO_COLOR` turns colors off.
+Theme roles are `head`, `flag`, `value` and `arg` (the slot name above the suggestions and the `<name>`/`+flag` placeholders, by slot kind), `sel` (the `>` marker of the selected row), `sel-line` (the background of the selected row and of the slot being edited), `match` (characters the search matched, drawn on top of their color), `spinner` (shown while candidates load), `dim` (descriptions, sources, status and the help line), `err`, `border`, `prompt` (the symbol before what you type), `focus` (the `=` or space between the focused flag and its value) and `link` (slots linked to the focused one). Commands, in the editor and in [history search](#history-search), are colored by the highlighting roles `hl-command`, `hl-precommand`, `hl-keyword`, `hl-option`, `hl-string`, `hl-variable`, `hl-subst`, `hl-operator`, `hl-redirect`, `hl-assign`, `hl-glob` and `hl-comment`. A role takes `fg` and `bg` colors, either an ANSI color number `0`–`255` or hex `#rgb`/`#rrggbb`, and `bold`, `italic`, `faint`, `underline` and `reverse`. Roles you don't list keep their default look. Hex colors are approximated on terminals with fewer colors, and `NO_COLOR` turns colors off.
 
 Environment variables override the file: `RX_KEY`, `RX_SEARCH_KEY`, `RX_LOG`, `RX_PROMPT`, `RX_RULES`, `RX_FOCUS`, `RX_FOCUS_LAST`, `RX_LEGEND`, `RX_HEIGHT`, and `RX_COMPLETE`, `RX_KEYS_<ACTION>` and `RX_SEARCH_KEYS_<ACTION>` with a comma-separated list, e.g. `RX_COMPLETE=history,shell` or `RX_KEYS_NEXT_SLOT=tab,ctrl+b`. The theme can only be set in the file.
 
@@ -271,7 +271,7 @@ The `rules` setting in the [config file](#configuration) decides when rules run:
 
 | Value | Rules run |
 |---|---|
-| `live` (default) | as you type or move through the list. The preview and the rule notice show the result right away, e.g. typing `logs` shows `kubectl logs my-pod -n default`, and Backspace brings `pods` back. Nothing changes until Tab, Enter or Ctrl+E commits the value, and then the command is exactly what the preview showed. On `+ flag`, only a fully typed flag name (`--json`, `-d`) or one picked with ↑/↓ triggers rules. |
+| `live` (default) | as you type or move through the list. The command at the top and the rule notice show the result right away, e.g. typing `logs` shows `kubectl logs my-pod -n default`, and Backspace brings `pods` back. Nothing changes until Tab, Enter or Ctrl+E commits the value, and then the command is exactly what was shown. On `+ flag`, only a fully typed flag name (`--json`, `-d`) or one picked with ↑/↓ triggers rules. |
 | `commit` | when a value is committed with Tab, Shift+Tab, Enter or Ctrl+E |
 | `off` | never |
 

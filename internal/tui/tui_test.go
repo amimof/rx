@@ -698,8 +698,8 @@ func TestCycleSource(t *testing.T) {
 	if h.m.active != "history" || values() != "monitoring,old" {
 		t.Fatalf("back on namespace: active %q, rows %s", h.m.active, values())
 	}
-	if !strings.Contains(h.m.View(), "namespace [history]:") {
-		t.Fatal("view should show the active source")
+	if !strings.Contains(ansi.Strip(h.m.View()), "├─ --namespace [history] ─") {
+		t.Fatalf("separator should show the active source:\n%s", h.m.View())
 	}
 
 	// A typed query survives switching source, still filtering the list
@@ -856,8 +856,8 @@ func TestViewBox(t *testing.T) {
 		}
 		// The count separator follows the search line, the plain one
 		// precedes the legend.
-		search := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, "--namespace: ▏") })
-		if search < 0 || !strings.HasPrefix(lines[search+1], "├") || !strings.HasSuffix(lines[search+1], " 3/3 ─┤") {
+		search := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, "▏") })
+		if search < 0 || !strings.HasPrefix(lines[search+1], "├") || !strings.HasSuffix(lines[search+1], " 3/3 ─┤") || !strings.Contains(lines[search+1], "─ --namespace ─") {
 			t.Fatalf("width %d: no count separator below the search line:\n%s", width, h.m.View())
 		}
 		sep := slices.IndexFunc(lines, func(l string) bool { return strings.Trim(l, "├─┤") == "" })
@@ -880,8 +880,8 @@ func cells(view string, width int) *cellbuf.Buffer {
 }
 
 // TestViewLongStyled checks that a focused value wrapped over several lines
-// stays reversed on each of them, and that the style doesn't leak into the
-// padding and border.
+// keeps the active highlight on each of them, and that it doesn't leak into
+// the padding and border.
 func TestViewLongStyled(t *testing.T) {
 	for _, width := range []int{80, 40} {
 		h := newHarness(t, longCurl, nil)
@@ -889,23 +889,27 @@ func TestViewLongStyled(t *testing.T) {
 		r.SetColorProfile(termenv.ANSI256)
 		h.m.st = newStyles(r, nil)
 		h.m.width = width
+		bg := styleOf(h.m.st.active).Bg
+		if bg == nil {
+			t.Fatal("no active background")
+		}
 		view := h.m.View()
 		buf := cells(view, width)
-		var rev strings.Builder
+		var hl strings.Builder
 		for y := range buf.Height() {
 			for _, x := range []int{width - 2, width - 1} {
-				if c := buf.Cell(x, y); c != nil && c.Style.Attrs.Contains(cellbuf.ReverseAttr) {
-					t.Errorf("width %d: line %d: reverse leaks into column %d:\n%q", width, y, x, view)
+				if c := buf.Cell(x, y); c != nil && sameColor(c.Style.Bg, bg) {
+					t.Errorf("width %d: line %d: highlight leaks into column %d:\n%q", width, y, x, view)
 				}
 			}
 			for x := range width {
-				if c := buf.Cell(x, y); c != nil && c.Style.Attrs.Contains(cellbuf.ReverseAttr) {
-					rev.WriteRune(c.Rune)
+				if c := buf.Cell(x, y); c != nil && sameColor(c.Style.Bg, bg) {
+					hl.WriteRune(c.Rune)
 				}
 			}
 		}
-		if !strings.Contains(rev.String(), longToken) {
-			t.Errorf("width %d: focused value not reversed throughout: %q", width, rev.String())
+		if !strings.Contains(hl.String(), longToken) {
+			t.Errorf("width %d: focused value not highlighted throughout: %q", width, hl.String())
 		}
 	}
 }
@@ -934,7 +938,7 @@ func TestViewHeight(t *testing.T) {
 			if !strings.HasPrefix(lines[0], "╭") || !strings.HasPrefix(lines[len(lines)-1], "╰") {
 				t.Errorf("height %d %s: no border:\n%s", height, when, view)
 			}
-			if !strings.Contains(view, "header:") {
+			if !strings.Contains(view, "▏") || !strings.Contains(view, "─ --header ─") {
 				t.Errorf("height %d %s: no search line:\n%s", height, when, view)
 			}
 			if !strings.Contains(view, want) {
@@ -988,7 +992,7 @@ func TestConfiguredHeight(t *testing.T) {
 		if n := lines(h); n > tt.max {
 			t.Errorf("height %v, terminal %d: %d lines, want at most %d:\n%s", tt.height, tt.term, n, tt.max, h.m.View())
 		}
-		if v := h.m.View(); !strings.HasPrefix(v, "╭") || !strings.Contains(v, "header:") {
+		if v := h.m.View(); !strings.HasPrefix(v, "╭") || !strings.Contains(v, "▏") || !strings.Contains(v, "─ --header ─") {
 			t.Errorf("height %v, terminal %d: no border or search line:\n%s", tt.height, tt.term, v)
 		}
 	}
@@ -1023,14 +1027,20 @@ func TestParseHeight(t *testing.T) {
 	}
 }
 
-func TestPreviewPrompt(t *testing.T) {
+// The prompt symbol leads the input line, as in fzf, not the command.
+func TestPrompt(t *testing.T) {
 	h := newHarness(t, "k get pods -n monitoring", nil)
-	if p := h.m.preview(); !strings.HasPrefix(p, "k get") {
-		t.Fatalf("no prompt: preview = %q", p)
+	h.keys(typ("mon"))
+	view := func() []string { return strings.Split(ansi.Strip(h.m.View()), "\n") }
+	if l := view(); !strings.HasPrefix(l[1], "│ k get") || !strings.HasPrefix(l[2], "│ mon▏") {
+		t.Fatalf("no prompt:\n%s", strings.Join(l, "\n"))
 	}
 	h.m.o.Prompt = DefaultPrompt
-	if p := h.m.preview(); !strings.HasPrefix(p, DefaultPrompt+" k get") {
-		t.Fatalf("preview = %q", p)
+	if p := ansi.Strip(h.m.preview()); !strings.HasPrefix(p, "k get") {
+		t.Fatalf("command = %q", p)
+	}
+	if l := view(); !strings.HasPrefix(l[1], "│ k get") || !strings.HasPrefix(l[2], "│ "+DefaultPrompt+" mon▏") {
+		t.Fatalf("prompt:\n%s", strings.Join(l, "\n"))
 	}
 }
 
