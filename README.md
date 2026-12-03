@@ -9,7 +9,7 @@
   <img src="./demo/demo.gif"/>
 </p>
 
-You run the same commands over and over with small differences:
+Yo run the same commands over and over with small differences:
 
 ```sh
 kubectl describe pod my-app-xxx -n production
@@ -39,7 +39,6 @@ History search gets you close, but then you still have to edit the namespace, th
   - [Download a release](#download-a-release)
   - [Build from source](#build-from-source)
   - [Shell setup](#shell-setup)
-  - [Verify the setup](#verify-the-setup)
 - [Usage](#usage)
   - [Editing a command](#editing-a-command)
   - [Editor keys](#editor-keys)
