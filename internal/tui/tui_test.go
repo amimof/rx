@@ -1027,7 +1027,8 @@ func TestParseHeight(t *testing.T) {
 	}
 }
 
-// The prompt symbol leads the input line, as in fzf, not the command.
+// The prompt symbol leads the command, and the input prompt symbol the
+// input line.
 func TestPrompt(t *testing.T) {
 	h := newHarness(t, "k get pods -n monitoring", nil)
 	h.keys(typ("mon"))
@@ -1035,12 +1036,35 @@ func TestPrompt(t *testing.T) {
 	if l := view(); !strings.HasPrefix(l[1], "│ k get") || !strings.HasPrefix(l[2], "│ mon▏") {
 		t.Fatalf("no prompt:\n%s", strings.Join(l, "\n"))
 	}
-	h.m.o.Prompt = DefaultPrompt
+	h.m.o.Prompt, h.m.o.InputPrompt = DefaultPrompt, DefaultInputPrompt
 	if p := ansi.Strip(h.m.preview()); !strings.HasPrefix(p, "k get") {
 		t.Fatalf("command = %q", p)
 	}
-	if l := view(); !strings.HasPrefix(l[1], "│ k get") || !strings.HasPrefix(l[2], "│ "+DefaultPrompt+" mon▏") {
+	if l := view(); !strings.HasPrefix(l[1], "│ "+DefaultPrompt+" k get") || !strings.HasPrefix(l[2], "│ "+DefaultInputPrompt+" mon▏") {
 		t.Fatalf("prompt:\n%s", strings.Join(l, "\n"))
+	}
+	h.m.o.Prompt = ""
+	if l := view(); !strings.HasPrefix(l[1], "│ k get") || !strings.HasPrefix(l[2], "│ "+DefaultInputPrompt+" mon▏") {
+		t.Fatalf("no command prompt:\n%s", strings.Join(l, "\n"))
+	}
+}
+
+// A wrapped command is indented under the prompt symbol.
+func TestPromptWrap(t *testing.T) {
+	h := newHarness(t, "k get pods -n monitoring -o wide --show-labels --sort-by=.metadata.name", nil)
+	h.m.o.Prompt = DefaultPrompt
+	h.m.width = 40
+	l := strings.Split(ansi.Strip(h.m.View()), "\n")
+	if !strings.HasPrefix(l[1], "│ "+DefaultPrompt+" k get") {
+		t.Fatalf("first line:\n%s", strings.Join(l, "\n"))
+	}
+	if !strings.HasPrefix(l[2], "│   ") || strings.HasPrefix(l[2], "│    ") {
+		t.Fatalf("wrapped line not indented under the command:\n%s", strings.Join(l, "\n"))
+	}
+	for i, s := range l {
+		if w := ansi.StringWidth(s); w != 40 {
+			t.Errorf("line %d is %d wide: %q", i, w, s)
+		}
 	}
 }
 

@@ -44,6 +44,8 @@ type Options struct {
 	Keys Keymap
 	// Prompt is shown before the command; empty shows none.
 	Prompt string
+	// InputPrompt is shown before what the user types; empty shows none.
+	InputPrompt string
 	// Theme styles the editor; roles it doesn't mention, or all of them
 	// if nil, use DefaultTheme.
 	Theme Theme
@@ -149,6 +151,8 @@ type styles struct {
 	// and positional arguments.
 	head, flag, value, arg lipgloss.Style
 	border, prompt         lipgloss.Style
+	// inputPrompt is the symbol before what the user types in the editor.
+	inputPrompt lipgloss.Style
 	// link marks the slots linked to the focused one.
 	link lipgloss.Style
 	// cursor marks the cursor in the search line in insert mode.
@@ -204,11 +208,18 @@ func newStyles(r *lipgloss.Renderer, t Theme) styles {
 		prompt:  th[RolePrompt].style(r),
 		link:    th[RoleLink].style(r),
 		cursor:  r.NewStyle().Reverse(true),
+
+		inputPrompt: th[RoleInputPrompt].style(r),
 	}
 }
 
-// DefaultPrompt is the symbol shown before the command.
+// DefaultPrompt is the symbol shown before the command in the editor and
+// before the search in history search.
 const DefaultPrompt = "❯"
+
+// DefaultInputPrompt is the symbol shown before what the user types in the
+// editor.
+const DefaultInputPrompt = ":"
 
 type updateMsg engine.Update
 
@@ -1252,8 +1263,18 @@ func (m *Model) View() string {
 	// them on the next, so a wrapped slot stays colored and its color
 	// doesn't run into the border.
 	line, focusEnd := m.previewFocus()
-	preview := strings.Split(cellbuf.Wrap(line, w, ""), "\n")
-	focusLine := strings.Count(cellbuf.Wrap(line[:focusEnd], w, ""), "\n")
+	pre, indent := m.commandPrompt()
+	pw := lipgloss.Width(indent)
+	preview := strings.Split(cellbuf.Wrap(line, w-pw, ""), "\n")
+	focusLine := strings.Count(cellbuf.Wrap(line[:focusEnd], w-pw, ""), "\n")
+	// The prompt leads the command, and wrapped lines are indented under it.
+	for i := range preview {
+		if i == 0 {
+			preview[i] = pre + preview[i]
+		} else {
+			preview[i] = indent + preview[i]
+		}
+	}
 
 	// The slot being edited is named on the separator below the input
 	// line, which holds only what the user types, as in fzf.
@@ -1322,16 +1343,27 @@ func (m *Model) View() string {
 	return m.box(head, list, legend[:nl], ls.Bold(true).Render(label), fmt.Sprintf("%d/%d", len(m.rows), len(m.cands)))
 }
 
-// promptLine returns the input line: the prompt symbol, if any, then query.
+// promptLine returns the input line: the input prompt symbol, if any, then
+// query.
 func (m *Model) promptLine(query string) string {
-	return promptLine(m.st, m.o.Prompt, query)
+	return promptLine(m.st.inputPrompt, m.o.InputPrompt, query)
 }
 
-func promptLine(st styles, prompt, query string) string {
+func promptLine(st lipgloss.Style, prompt, query string) string {
 	if prompt == "" {
 		return query
 	}
-	return st.prompt.Render(prompt) + " " + query
+	return st.Render(prompt) + " " + query
+}
+
+// commandPrompt returns what goes before the command's first line: the
+// prompt symbol and a space, or "" for no prompt. indent is as wide, for
+// the lines the command wraps onto.
+func (m *Model) commandPrompt() (pre, indent string) {
+	if m.o.Prompt == "" {
+		return "", ""
+	}
+	return m.st.prompt.Render(m.o.Prompt) + " ", strings.Repeat(" ", lipgloss.Width(m.o.Prompt)+1)
 }
 
 // frame is the box the editor and history search draw in: its styles, the
