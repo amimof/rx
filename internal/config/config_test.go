@@ -145,6 +145,26 @@ func TestPrompt(t *testing.T) {
 	}
 }
 
+func TestInputPrompt(t *testing.T) {
+	dir := home(t)
+	c, err := Load("")
+	if err != nil || c.InputPrompt != tui.DefaultInputPrompt {
+		t.Fatalf("default input prompt %q, err %v", c.InputPrompt, err)
+	}
+	write(t, filepath.Join(dir, "rx", "config.yaml"), "input_prompt: '>'\n")
+	if c, err = Load(""); err != nil || c.InputPrompt != ">" || c.Prompt != tui.DefaultPrompt {
+		t.Fatalf("input prompt %q, prompt %q, err %v", c.InputPrompt, c.Prompt, err)
+	}
+	write(t, filepath.Join(dir, "rx", "config.yaml"), "input_prompt: ''\n")
+	if c, err = Load(""); err != nil || c.InputPrompt != "" {
+		t.Fatalf("empty input prompt %q, err %v", c.InputPrompt, err)
+	}
+	t.Setenv("RX_INPUT_PROMPT", "$")
+	if c, err = Load(""); err != nil || c.InputPrompt != "$" {
+		t.Fatalf("env input prompt %q, err %v", c.InputPrompt, err)
+	}
+}
+
 func TestRules(t *testing.T) {
 	dir := home(t)
 	c, err := Load("")

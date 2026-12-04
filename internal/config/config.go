@@ -28,9 +28,12 @@ type Config struct {
 	Key string
 	// Log is the widget's log file (RX_LOG); empty for the widget default.
 	Log string
-	// Prompt is the symbol shown before the command in the editor
-	// (RX_PROMPT); empty shows none.
+	// Prompt is the symbol shown before the command in the editor and
+	// before the search in history search (RX_PROMPT); empty shows none.
 	Prompt string
+	// InputPrompt is the symbol shown before what the user types in the
+	// editor (RX_INPUT_PROMPT); empty shows none.
+	InputPrompt string
 	// Complete lists the completion sources enabled by default
 	// (RX_COMPLETE). Plugins may replace it; nil enables all of them.
 	Complete spec.Sources
@@ -95,7 +98,7 @@ func Load(file string) (*Config, error) {
 	v.SetConfigFile(file)
 	v.SetConfigType("yaml")
 	defaults, searchDefaults := tui.DefaultKeys(), tui.DefaultSearchKeys()
-	settings := []string{"key", "log", "prompt", "complete", "rules", "focus", "focus_last", "legend", "height", "search.key"}
+	settings := []string{"key", "log", "prompt", "input_prompt", "complete", "rules", "focus", "focus_last", "legend", "height", "search.key"}
 	for a := range defaults {
 		settings = append(settings, "keys."+a)
 	}
@@ -106,7 +109,7 @@ func Load(file string) (*Config, error) {
 		_ = v.BindEnv(s, envName(s))
 	}
 
-	c := &Config{Key: DefaultKey, Prompt: tui.DefaultPrompt, Rules: tui.RulesLive, FocusLast: true, Legend: true,
+	c := &Config{Key: DefaultKey, Prompt: tui.DefaultPrompt, InputPrompt: tui.DefaultInputPrompt, Rules: tui.RulesLive, FocusLast: true, Legend: true,
 		Keys: defaults, SearchKeys: searchDefaults, Theme: tui.DefaultTheme()}
 	if err := v.ReadInConfig(); err == nil {
 		c.File = file
@@ -127,6 +130,9 @@ func Load(file string) (*Config, error) {
 	}
 	if v.IsSet("prompt") {
 		c.Prompt = v.GetString("prompt")
+	}
+	if v.IsSet("input_prompt") {
+		c.InputPrompt = v.GetString("input_prompt")
 	}
 	if v.IsSet("complete") {
 		s, err := spec.ParseSources(v.Get("complete"))
@@ -287,7 +293,7 @@ func checkKnown(v *viper.Viper, actions, searchActions tui.Keymap) error {
 	sort.Strings(keys)
 	for _, k := range keys {
 		// The complete and theme sections are checked as they are loaded.
-		if k == "key" || k == "log" || k == "prompt" || k == "rules" || k == "focus" || k == "focus_last" || k == "legend" || k == "height" || k == "keys" ||
+		if k == "key" || k == "log" || k == "prompt" || k == "input_prompt" || k == "rules" || k == "focus" || k == "focus_last" || k == "legend" || k == "height" || k == "keys" ||
 			k == "complete" || strings.HasPrefix(k, "complete.") || k == "theme" || strings.HasPrefix(k, "theme.") ||
 			k == "search" || k == "search.key" || k == "search.keys" {
 			continue

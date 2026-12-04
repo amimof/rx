@@ -228,7 +228,7 @@ func (s *Search) View() string {
 	}
 	f := s.frame()
 	w := f.innerWidth()
-	search := promptLine(s.st, s.o.Prompt, s.query+"▏")
+	search := promptLine(s.st.prompt, s.o.Prompt, s.query+"▏")
 
 	var status []string
 	if len(s.rows) == 0 {

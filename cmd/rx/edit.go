@@ -154,7 +154,7 @@ func (s *session) edit(e *env, buf string, pos int) error {
 	}
 	opts := tui.Options{
 		Cmd: cmd, Spec: sp, History: e.hist, Engine: eng, Infer: e.hist, TTY: tty,
-		Keys: cfg.Keys, Prompt: cfg.Prompt, Theme: cfg.Theme, Rules: cfg.Rules,
+		Keys: cfg.Keys, Prompt: cfg.Prompt, InputPrompt: cfg.InputPrompt, Theme: cfg.Theme, Rules: cfg.Rules,
 		Focus: focusList, HideLegend: !cfg.Legend, Height: cfg.Height, Version: version, Shell: s.sh.Name,
 	}
 	if store != nil {

@@ -2,6 +2,7 @@
 
 [![CI](https://github.com/amimof/rx/actions/workflows/ci.yml/badge.svg)](https://github.com/amimof/rx/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/amimof/rx)](https://github.com/amimof/rx/releases/latest)
+[![Platforms](https://img.shields.io/badge/platforms-linux|macos.svg)](https://github.com/amimof/rx#installation)
 
 **Edit shell commands by their parts, not by moving the cursor around.**
 
@@ -29,7 +30,7 @@ History search gets you close, but then you still have to edit the namespace, th
 - **History search**: an optional fuzzy replacement for Ctrl-R, with syntax highlighting.
 - **Fine-grained edits**: [zoom](#zoom) in on part of a value such as a URL's port, edit it in place in [insert mode](#insert-mode), or change its [quoting](#quoting).
 - **Linked slots**: edit repeated values, like `v0.1.0` in `git tag -a v0.1.0 -m v0.1.0`, together.
-- **Plugins**: small YAML files that add shortcuts and [rules](#rules) that adjust the command as you edit it. kubectl, git and curl are bundled.
+- **Plugins**: small YAML files that add shortcuts and [rules](#rules) that adjust the command as you edit it. 
 - **Your shell**: zsh, bash and fish, on Linux and macOS.
 
 ## Table of contents
@@ -81,7 +82,7 @@ Download the latest release for your platform from [GitHub Releases](https://git
 
 ```sh
 curl -fsSL "https://github.com/amimof/rx/releases/latest/download/rx_$(uname -s)_$(uname -m).tar.gz" | tar -xz rx
-sudo install rx /usr/local/bin/
+install rx ~/.local/bin/rx
 rx --version
 ```
 
@@ -110,7 +111,7 @@ See [Shell notes](#shell-notes) for details that are specific to each shell.
 
 1. Type or recall a command, e.g. `find /var/log -name "*.log" -mtime -1`.
 2. Press **Ctrl-X Ctrl-X**. A small editor opens below your prompt.
-3. Press **Tab** to move between slots. The slot you're on is highlighted in the command at the top, and its name is shown above the suggestions. Type a value after the `❯`, or pick one of the suggestions with **↓**.
+3. Press **Tab** to move between slots. The slot you're on is highlighted in the command at the top, and its name is shown above the suggestions. Type a value after the `:`, or pick one of the suggestions with **↓**.
 4. Press **Enter**. The edited command is put back in your prompt. Press Enter again to run it.
 
 Suggestions come from:
@@ -247,7 +248,8 @@ rx reads `~/.config/rx/config.yaml` (or `$XDG_CONFIG_HOME/rx/config.yaml`, or th
 ```yaml
 key: "^X^X"                # key that opens rx, in caret notation
 log: ~/.cache/rx/rx.log    # widget log file
-prompt: "❯"                # symbol before what you type; "" for none
+prompt: "❯"                # symbol before the command, and before the history search; "" for none
+input_prompt: ":"          # symbol before what you type in the editor; "" for none
 complete: auto             # completion sources, or a list of them; plugins may replace it
 rules: live                # when plugin rules run: live, commit or off
 focus: last                # start on the slot last edited, for commands whose plugin sets no focus
@@ -318,7 +320,8 @@ The `theme` section sets the colors of the editor and of history search. Roles y
 | `dim` | descriptions, sources, status and the help line |
 | `err` | errors |
 | `border` | the border |
-| `prompt` | the symbol before what you type |
+| `prompt` | the symbol before the command in the editor and before the search in history search (green by default) |
+| `input-prompt` | the symbol before what you type in the editor |
 | `focus` | the `=` or space between the focused flag and its value |
 | `link` | slots linked to the focused one |
 
@@ -341,6 +344,7 @@ Environment variables override the file:
 | `RX_SEARCH_KEY` | `search.key` |
 | `RX_LOG` | `log` |
 | `RX_PROMPT` | `prompt` |
+| `RX_INPUT_PROMPT` | `input_prompt` |
 | `RX_RULES` | `rules` |
 | `RX_FOCUS` | `focus` |
 | `RX_FOCUS_LAST` | `focus_last` |

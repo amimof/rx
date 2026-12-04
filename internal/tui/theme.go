@@ -31,8 +31,12 @@ const (
 	RoleErr = "err"
 	// RoleBorder is the box around the editor.
 	RoleBorder = "border"
-	// RolePrompt is the symbol before the command.
+	// RolePrompt is the symbol before the command in the editor and
+	// before the search in history search.
 	RolePrompt = "prompt"
+	// RoleInputPrompt is the symbol before what the user types in the
+	// editor.
+	RoleInputPrompt = "input-prompt"
 	// RoleFocus is the separator between the focused flag and its value,
 	// drawn on the active slot's highlight.
 	RoleFocus = "focus"
@@ -102,11 +106,13 @@ func DefaultTheme() Theme {
 		RoleDim:     {Faint: true},
 		RoleErr:     {Fg: "1"},
 		RoleBorder:  {Fg: "240", Faint: true},
-		RolePrompt:  {Bold: true},
+		RolePrompt:  {Fg: "2", Bold: true},
 		RoleFocus:   {},
-		RoleLink:    {Underline: true},
-		RoleMatch:   {Bold: true, Underline: true},
-		RoleSelLine: {Bg: "236"},
+
+		RoleInputPrompt: {Bold: true},
+		RoleLink:        {Underline: true},
+		RoleMatch:       {Bold: true, Underline: true},
+		RoleSelLine:     {Bg: "236"},
 		// After zsh-syntax-highlighting's defaults.
 		RoleHlCommand:    {Fg: "2"},
 		RoleHlPrecommand: {Fg: "2", Underline: true},

@@ -62,7 +62,8 @@ Then `compstate[insert]`/`list` are cleared so nothing gets shown or inserted. C
     - **Initial focus**: `initialFocus` walks the plugin's `focus:` list, or the config's `focus` if the plugin has none. The `last` entry resolves to `Options.LastFocus`, the slot key that `internal/focus` keeps per command name in `~/.cache/rx/focus.json`. The model records the ID of the slot the user last edited (`edited`, set by `commit`, transforms and cycles). `Outcome.Focus` returns its key, or else the focused slot's key. `rx edit` saves that key on accept, never on cancel. With `focus_last: false` (`RX_FOCUS_LAST`), `rx edit` doesn't open the store, so `last` resolves to nothing and is skipped, and nothing is saved.
    - **Rendering**: `View` draws a box (`box`) laid out like fzf. From the top it has:
      - the preview: the command, highlighted by `internal/highlight` as history search does, with the focused slot on the `sel-line` background (`styles.active`, applied with `onActive`). `previewFocus` builds a part per slot (`slotPart`), highlights their text joined as one line (cached in `hlLine`/`hlKinds`) and paints each part from its share of the kinds with `paintRuns`, layering the focused, linked and zoomed states and the insert cursor on top. Placeholders (`<name>`, `+flag`) aren't command text and keep their slot-kind color;
-     - the input line: the `prompt` symbol and the query;
+       The `prompt` symbol (`Options.Prompt`, green by default) leads its first line, and the lines it wraps onto are indented to match (`commandPrompt`);
+     - the input line: the `input_prompt` symbol (`Options.InputPrompt`, `:` by default) and the query;
      - a separator (`edge`) with the slot's label (kind, zoomed part, active source, links, insert) at the left and the count of listed out of all candidates at the right. The count wins when space is short.
      - the list, the status lines, and the key legend.
      
