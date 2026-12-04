@@ -256,6 +256,7 @@ focus: last                # start on the slot last edited, for commands whose p
 focus_last: true           # remember the slot last edited per command; false turns "last" off everywhere
 legend: true               # show the key legend below the editor
 height: 40%                # most lines the editor takes, or % of the terminal; unset fits the terminal
+colorscheme: default       # color preset, e.g. catppuccin or nord; theme roles go on top of it
 keys:                      # editor keys; a list replaces that action's defaults
   accept:    [enter]
   run:       [ctrl+e]       # accept, then run the command
@@ -277,7 +278,7 @@ search:                    # history search
   key: ""                  # key that opens it, e.g. "^R"; empty leaves it unbound
   keys:                    # its keys, as above
     edit: [tab]            # open the picked command in the editor
-theme:                     # editor colors; a role replaces that role's default
+theme:                     # editor colors; a role replaces that role's style in the colorscheme
   flag:   "#5f87ff"        # a string sets only the text color
   value:  { fg: 2, bold: true }
   sel:    { fg: "#ffaf00", bg: 236, bold: true }
@@ -308,7 +309,29 @@ The default replaces the `exchange-point-and-mark` binding of zsh and bash in em
 
 ### Theme
 
-The `theme` section sets the colors of the editor and of history search. Roles you don't list keep their default look.
+The `colorscheme` setting picks a preset for the colors of the editor and of history search:
+
+| Colorscheme | Variant |
+|---|---|
+| `default` | your terminal's own ANSI colors |
+| `catppuccin`, `catppuccin-latte` | mocha, latte |
+| `tokyonight`, `tokyonight-day` | night, day |
+| `gruvbox`, `gruvbox-light` | dark, light |
+| `everforest`, `everforest-light` | dark, light |
+| `kanagawa`, `kanagawa-lotus` | wave, lotus |
+| `nord` | |
+| `rose-pine`, `rose-pine-dawn` | main, dawn |
+| `onedark` | |
+
+The presets set text colors and the background of the selected row, and leave your terminal's background alone, so pick the variant that matches it.
+
+The `theme` section changes single roles on top of the colorscheme. Roles you don't list keep the colorscheme's look:
+
+```yaml
+colorscheme: catppuccin
+theme:
+  border: { fg: 8 }
+```
 
 | Role | Colors |
 |---|---|
@@ -350,11 +373,12 @@ Environment variables override the file:
 | `RX_FOCUS_LAST` | `focus_last` |
 | `RX_LEGEND` | `legend` |
 | `RX_HEIGHT` | `height` |
+| `RX_COLORSCHEME` | `colorscheme` |
 | `RX_COMPLETE` | `complete`, as a comma-separated list |
 | `RX_KEYS_<ACTION>` | `keys.<action>`, as a comma-separated list |
 | `RX_SEARCH_KEYS_<ACTION>` | `search.keys.<action>`, as a comma-separated list |
 
-For example `RX_COMPLETE=history,shell` or `RX_KEYS_NEXT_SLOT=tab,ctrl+b`. The theme can only be set in the file.
+For example `RX_COMPLETE=history,shell` or `RX_KEYS_NEXT_SLOT=tab,ctrl+b`. Theme roles can only be set in the file.
 
 ### Completion sources
 

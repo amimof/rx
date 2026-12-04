@@ -7,7 +7,7 @@ rx is one Go binary plus a ~240-line zsh widget (bash and fish have their own wi
 ### 1. Bootstrap: Go prints zsh
 - `eval "$(rx init zsh)"` → `newInitCmd` (`cmd/rx/init.go`) → `zsh.Script(opts)` (`internal/shell/zsh/zsh.go`).
 - `rx.zsh` is compiled into the binary with `//go:embed`. Go prepends `typeset -g _rx_bin='/abs/path/to/rx'`, so the widget always calls the same binary that generated it, plus `_rx_key` and `_rx_log` from the config.
-- **Config** (`internal/config`): viper reads `~/.config/rx/config.yaml`, and `RX_*` environment variables override it. The widget key and log file are baked in by `rx init`, where `RX_KEY`/`RX_LOG` set in the shell still win at bind time. The editor keymap (`tui.Keymap`) and color theme (`tui.Theme`, file only) are loaded by `rx edit`. The CLI is built with cobra (`cmd/rx/*.go`, one file per command).
+- **Config** (`internal/config`): viper reads `~/.config/rx/config.yaml`, and `RX_*` environment variables override it. The widget key and log file are baked in by `rx init`, where `RX_KEY`/`RX_LOG` set in the shell still win at bind time. The editor keymap (`tui.Keymap`) and color theme (`tui.Theme`) are loaded by `rx edit`. The theme starts from the `colorscheme` preset (`tui.Scheme`, `internal/tui/schemes.go`: one `palette` per community scheme, mapped onto every role by `palette.theme`), and the file's `theme` roles replace its roles. The CLI is built with cobra (`cmd/rx/*.go`, one file per command).
 - After that, everything in `internal/shell/zsh/rx.zsh` runs inside your interactive shell.
 
 ### 2. Key press: zsh starts Go

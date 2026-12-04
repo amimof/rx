@@ -56,8 +56,10 @@ type Config struct {
 	// Keys binds the editor's actions. Actions the file doesn't mention
 	// keep their defaults.
 	Keys tui.Keymap
-	// Theme styles the editor. Roles the file doesn't mention keep their
-	// defaults.
+	// Colorscheme is the preset the theme starts from (RX_COLORSCHEME).
+	Colorscheme string
+	// Theme styles the editor. Roles the file doesn't mention keep the
+	// colorscheme's style.
 	Theme tui.Theme
 	// SearchKey is the history search widget's key binding
 	// (RX_SEARCH_KEY); empty leaves it unbound.
@@ -98,7 +100,7 @@ func Load(file string) (*Config, error) {
 	v.SetConfigFile(file)
 	v.SetConfigType("yaml")
 	defaults, searchDefaults := tui.DefaultKeys(), tui.DefaultSearchKeys()
-	settings := []string{"key", "log", "prompt", "input_prompt", "complete", "rules", "focus", "focus_last", "legend", "height", "search.key"}
+	settings := []string{"key", "log", "prompt", "input_prompt", "complete", "rules", "focus", "focus_last", "legend", "height", "colorscheme", "search.key"}
 	for a := range defaults {
 		settings = append(settings, "keys."+a)
 	}
@@ -110,7 +112,7 @@ func Load(file string) (*Config, error) {
 	}
 
 	c := &Config{Key: DefaultKey, Prompt: tui.DefaultPrompt, InputPrompt: tui.DefaultInputPrompt, Rules: tui.RulesLive, FocusLast: true, Legend: true,
-		Keys: defaults, SearchKeys: searchDefaults, Theme: tui.DefaultTheme()}
+		Keys: defaults, SearchKeys: searchDefaults, Colorscheme: tui.DefaultScheme, Theme: tui.DefaultTheme()}
 	if err := v.ReadInConfig(); err == nil {
 		c.File = file
 	} else if explicit || !errors.Is(err, fs.ErrNotExist) {
@@ -191,6 +193,14 @@ func Load(file string) (*Config, error) {
 	}
 	if err := c.SearchKeys.ValidateSearch(); err != nil {
 		return nil, fmt.Errorf("config %s: %w", file, err)
+	}
+	if v.IsSet("colorscheme") {
+		c.Colorscheme = v.GetString("colorscheme")
+		t, ok := tui.Scheme(c.Colorscheme)
+		if !ok {
+			return nil, fmt.Errorf("config %s: colorscheme: want one of %s, got %q", file, strings.Join(tui.SchemeNames(), ", "), c.Colorscheme)
+		}
+		c.Theme = t
 	}
 	if v.IsSet("theme") {
 		if err := loadTheme(c.Theme, v.Get("theme")); err != nil {
@@ -293,7 +303,7 @@ func checkKnown(v *viper.Viper, actions, searchActions tui.Keymap) error {
 	sort.Strings(keys)
 	for _, k := range keys {
 		// The complete and theme sections are checked as they are loaded.
-		if k == "key" || k == "log" || k == "prompt" || k == "input_prompt" || k == "rules" || k == "focus" || k == "focus_last" || k == "legend" || k == "height" || k == "keys" ||
+		if k == "key" || k == "log" || k == "prompt" || k == "input_prompt" || k == "rules" || k == "focus" || k == "focus_last" || k == "legend" || k == "height" || k == "colorscheme" || k == "keys" ||
 			k == "complete" || strings.HasPrefix(k, "complete.") || k == "theme" || strings.HasPrefix(k, "theme.") ||
 			k == "search" || k == "search.key" || k == "search.keys" {
 			continue
