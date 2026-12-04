@@ -145,6 +145,32 @@ func TestPrompt(t *testing.T) {
 	}
 }
 
+func TestColorscheme(t *testing.T) {
+	dir := home(t)
+	c, err := Load("")
+	if err != nil || c.Colorscheme != tui.DefaultScheme || !reflect.DeepEqual(c.Theme, tui.DefaultTheme()) {
+		t.Fatalf("default colorscheme %q, err %v", c.Colorscheme, err)
+	}
+	nord, _ := tui.Scheme("nord")
+	// The theme's roles override the scheme's.
+	write(t, filepath.Join(dir, "rx", "config.yaml"), "colorscheme: nord\ntheme:\n  border: { fg: 8 }\n")
+	if c, err = Load(""); err != nil {
+		t.Fatal(err)
+	}
+	if c.Theme[tui.RoleFlag] != nord[tui.RoleFlag] || c.Theme[tui.RoleBorder] != (tui.Style{Fg: "8"}) {
+		t.Fatalf("flag %+v, border %+v", c.Theme[tui.RoleFlag], c.Theme[tui.RoleBorder])
+	}
+	t.Setenv("RX_COLORSCHEME", "gruvbox")
+	gruvbox, _ := tui.Scheme("gruvbox")
+	if c, err = Load(""); err != nil || c.Colorscheme != "gruvbox" || c.Theme[tui.RoleFlag] != gruvbox[tui.RoleFlag] {
+		t.Fatalf("env colorscheme %q, err %v", c.Colorscheme, err)
+	}
+	t.Setenv("RX_COLORSCHEME", "solarized")
+	if _, err = Load(""); err == nil || !strings.Contains(err.Error(), "catppuccin") {
+		t.Fatalf("unknown colorscheme: err %v", err)
+	}
+}
+
 func TestInputPrompt(t *testing.T) {
 	dir := home(t)
 	c, err := Load("")
