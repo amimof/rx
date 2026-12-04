@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/amimof/rx/actions/workflows/ci.yml/badge.svg)](https://github.com/amimof/rx/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/amimof/rx)](https://github.com/amimof/rx/releases/latest)
-[![Platforms](https://img.shields.io/badge/platforms-linux|macos.svg)](https://github.com/amimof/rx#installation)
+[![Platforms](https://img.shields.io/badge/platforms-linux|macos-9cf.svg)](https://github.com/amimof/rx#installation)
 
 **Edit shell commands by their parts, not by moving the cursor around.**
 

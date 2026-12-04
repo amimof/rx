@@ -7,13 +7,36 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  # Docs-only changes skip the other jobs. They still report their checks,
+  # as skipped, so required checks don't block the merge.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dorny/paths-filter@v4
+        id: filter
+        with:
+          # A file is code if it matches none of the docs patterns.
+          predicate-quantifier: every
+          filters: |
+            code:
+              - '**'
+              - '!**.md'
+              - '!demo/**'
+              - '!**.gif'
+
   lint:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -24,7 +47,10 @@ jobs:
         with:
           version: v2.15.0
 
+  # A skipped matrix job reports one unexpanded check instead of one per
+  # OS, so this job always runs and its steps are skipped instead.
   test:
+    needs: changes
     strategy:
       fail-fast: false
       matrix:
@@ -32,21 +58,26 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+        if: needs.changes.outputs.code == 'true'
       - uses: actions/setup-go@v7
+        if: needs.changes.outputs.code == 'true'
         with:
           go-version-file: go.mod
       - name: Install zsh
-        if: runner.os == 'Linux'
+        if: needs.changes.outputs.code == 'true' && runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y zsh fish
       # /bin/bash on macOS is 3.2; the widget needs 4.1 or newer. Linux gets
       # fish 3.x from apt and macOS fish 4.x from Homebrew.
       - name: Install bash and fish
-        if: runner.os == 'macOS'
+        if: needs.changes.outputs.code == 'true' && runner.os == 'macOS'
         run: brew install bash fish
       - name: Test
+        if: needs.changes.outputs.code == 'true'
         run: make test TESTFLAGS=-race CGO_ENABLED=1
 
   tidy:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -56,6 +87,8 @@ jobs:
       - run: make tidy
 
   build:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
