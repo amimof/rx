@@ -95,6 +95,7 @@ func (p palette) theme() Theme {
 		RoleLink:        {Underline: true},
 		RoleMatch:       {Fg: p.orange, Bold: true, Underline: true},
 		RoleSelLine:     {Bg: p.selBg},
+		RoleUpdate:      {Fg: p.green},
 
 		RoleHlCommand:    {Fg: p.green},
 		RoleHlPrecommand: {Fg: p.green, Underline: true},

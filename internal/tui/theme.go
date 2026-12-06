@@ -48,6 +48,9 @@ const (
 	// RoleSelLine is the background of the selected row of a list, and of
 	// the slot being edited in the editor's command line.
 	RoleSelLine = "sel-line"
+	// RoleUpdate is a newer release, shown after the version on the
+	// bottom border.
+	RoleUpdate = "update"
 )
 
 // Roles of the syntax highlighting of commands in history search, one per
@@ -113,6 +116,7 @@ func DefaultTheme() Theme {
 		RoleLink:        {Underline: true},
 		RoleMatch:       {Bold: true, Underline: true},
 		RoleSelLine:     {Bg: "236"},
+		RoleUpdate:      {Fg: "2"},
 		// After zsh-syntax-highlighting's defaults.
 		RoleHlCommand:    {Fg: "2"},
 		RoleHlPrecommand: {Fg: "2", Underline: true},

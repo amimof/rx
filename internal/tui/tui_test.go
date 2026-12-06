@@ -1144,4 +1144,51 @@ func TestVersionLabel(t *testing.T) {
 	if got := ansi.Strip(m.bottom(13)); got != "╰─ rx v0.4.0 ─╯" {
 		t.Errorf("bottom(13) = %q", got)
 	}
+	// A newer release follows the version, or is left out if it doesn't
+	// fit; without a version there is nothing to follow.
+	m.o.Latest = "v0.5.0"
+	for n, want := range map[int]string{
+		22: "╰─ rx v0.4.0 → v0.5.0 ─╯",
+		30: "╰" + strings.Repeat("─", 9) + " rx v0.4.0 → v0.5.0 ─╯",
+		21: "╰" + strings.Repeat("─", 9) + " rx v0.4.0 ─╯",
+	} {
+		if got := ansi.Strip(m.bottom(n)); got != want {
+			t.Errorf("bottom(%d) with latest = %q, want %q", n, got, want)
+		}
+	}
+	m.o.Version = ""
+	if got := ansi.Strip(m.bottom(30)); got != "╰"+strings.Repeat("─", 30)+"╯" {
+		t.Errorf("bottom(30) without version = %q", got)
+	}
+}
+
+// TestLatestMsg checks that a newer release found while the editor and
+// history search are open shows up on their borders.
+func TestLatestMsg(t *testing.T) {
+	ch := make(chan string, 1)
+	ch <- "v0.5.0"
+	close(ch)
+	h := newHarness(t, "curl -X POST http://localhost:7878", nil)
+	h.m.o.Version, h.m.o.Updates = "0.4.0", ch
+	h.m.width = 80
+	cmd := waitLatest(h.m.o.Updates)
+	h.m.Update(cmd())
+	lines := strings.Split(ansi.Strip(h.m.View()), "\n")
+	if last := lines[len(lines)-1]; !strings.HasSuffix(last, "─ rx v0.4.0 → v0.5.0 ─╯") {
+		t.Errorf("editor bottom border %q", last)
+	}
+	// The channel is closed now: no message.
+	if msg := cmd(); msg != nil {
+		t.Errorf("closed channel sent %v", msg)
+	}
+	if waitLatest(nil) != nil {
+		t.Error("waitLatest(nil) should be nil")
+	}
+
+	s := newSearch(SearchOptions{Version: "0.4.0"}, newStyles(lipgloss.NewRenderer(io.Discard), nil))
+	s.Update(latestMsg("v0.5.0"))
+	lines = strings.Split(ansi.Strip(s.View()), "\n")
+	if last := lines[len(lines)-1]; !strings.HasSuffix(last, "─ rx v0.4.0 → v0.5.0 ─╯") {
+		t.Errorf("search bottom border %q", last)
+	}
 }

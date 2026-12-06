@@ -270,6 +270,23 @@ func TestLegend(t *testing.T) {
 	}
 }
 
+func TestUpdateCheck(t *testing.T) {
+	dir := home(t)
+	c, err := Load("")
+	if err != nil || !c.UpdateCheck {
+		t.Fatalf("default update_check %v, err %v", c.UpdateCheck, err)
+	}
+	write(t, filepath.Join(dir, "rx", "config.yaml"), "update_check: false\n")
+	if c, err = Load(""); err != nil || c.UpdateCheck {
+		t.Fatalf("update_check %v, err %v", c.UpdateCheck, err)
+	}
+	// The environment overrides the file.
+	t.Setenv("RX_UPDATE_CHECK", "true")
+	if c, err = Load(""); err != nil || !c.UpdateCheck {
+		t.Fatalf("env update_check %v, err %v", c.UpdateCheck, err)
+	}
+}
+
 func TestHeight(t *testing.T) {
 	dir := home(t)
 	c, err := Load("")

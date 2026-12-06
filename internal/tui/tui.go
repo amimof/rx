@@ -65,6 +65,12 @@ type Options struct {
 	// Version is shown on the bottom border, e.g. "rx v0.4.0"; empty
 	// shows none.
 	Version string
+	// Latest is a newer release than Version, shown after it on the
+	// border; empty shows none.
+	Latest string
+	// Updates, if not nil, sends a newer release found while the editor
+	// is open, which then replaces Latest.
+	Updates <-chan string
 	// Shell is the shell whose syntax the command is highlighted in: zsh,
 	// bash or fish.
 	Shell string
@@ -155,6 +161,8 @@ type styles struct {
 	inputPrompt lipgloss.Style
 	// link marks the slots linked to the focused one.
 	link lipgloss.Style
+	// update marks a newer release after the version on the border.
+	update lipgloss.Style
 	// cursor marks the cursor in the search line in insert mode.
 	cursor lipgloss.Style
 	// History search: the highlighting of each kind of text, the matched
@@ -207,6 +215,7 @@ func newStyles(r *lipgloss.Renderer, t Theme) styles {
 		border:  th[RoleBorder].style(r),
 		prompt:  th[RolePrompt].style(r),
 		link:    th[RoleLink].style(r),
+		update:  th[RoleUpdate].style(r),
 		cursor:  r.NewStyle().Reverse(true),
 
 		inputPrompt: th[RoleInputPrompt].style(r),
@@ -222,6 +231,23 @@ const DefaultPrompt = "❯"
 const DefaultInputPrompt = ":"
 
 type updateMsg engine.Update
+
+// latestMsg is a newer release found while the editor or search is open.
+type latestMsg string
+
+// waitLatest returns a command that waits for a newer release on ch, or
+// nil if ch is nil. A closed channel ends it without a message.
+func waitLatest(ch <-chan string) tea.Cmd {
+	if ch == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		if v, ok := <-ch; ok {
+			return latestMsg(v)
+		}
+		return nil
+	}
+}
 
 // row is a candidate shown in the list.
 type row struct {
@@ -347,10 +373,11 @@ func (m *Model) addPlaceholders() {
 func (m *Model) Init() tea.Cmd {
 	m.focus = m.initialFocus()
 	m.refocus()
+	cmd := waitLatest(m.o.Updates)
 	if m.loading {
-		return m.spin.Tick
+		return tea.Batch(m.spin.Tick, cmd)
 	}
-	return nil
+	return cmd
 }
 
 // initialFocus returns the slot to start on: the first of the plugin's
@@ -704,6 +731,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.width = msg.Width
 		}
 		m.height = msg.Height
+	case latestMsg:
+		m.o.Latest = string(msg)
 	case updateMsg:
 		if msg.ID != m.reqID {
 			return m, nil
@@ -1374,10 +1403,11 @@ type frame struct {
 	height  int // 0 if the terminal didn't report one
 	max     Height
 	version string
+	latest  string // a newer release, or ""
 }
 
 func (m *Model) frame() frame {
-	return frame{st: m.st, width: m.width, height: m.height, max: m.o.Height, version: m.o.Version}
+	return frame{st: m.st, width: m.width, height: m.height, max: m.o.Height, version: m.o.Version, latest: m.o.Latest}
 }
 
 func (m *Model) limit() int { return m.frame().limit() }
@@ -1499,9 +1529,17 @@ func (f frame) box(head, list, legend []string, lead, count string) string {
 }
 
 // bottom returns the bottom border, n columns between the corners, with
-// the version label near its right end if it fits.
+// the version label near its right end if it fits. A newer release follows
+// the version ("rx v0.4.0 → v0.5.0") if there is room for both.
 func (f frame) bottom(n int) string {
-	return f.edge("╰", "╯", n, "", versionLabel(f.version))
+	label := versionLabel(f.version)
+	if label != "" && f.latest != "" {
+		up := "→ " + vPrefix(f.latest)
+		if w := ansi.StringWidth(label) + 1 + ansi.StringWidth(up); w+4 <= n {
+			return f.styledEdge("╰", "╯", n, "", f.st.dim.Render(label)+" "+f.st.update.Render(up), w)
+		}
+	}
+	return f.edge("╰", "╯", n, "", label)
 }
 
 // edge returns a horizontal border line between the corners left and
@@ -1509,16 +1547,20 @@ func (f frame) bottom(n int) string {
 // end and label, dimmed, near its right end. label wins when space is
 // short: lead is cut with … or left out, then label.
 func (f frame) edge(left, right string, n int, lead, label string) string {
+	return f.styledEdge(left, right, n, lead, f.st.dim.Render(label), ansi.StringWidth(label))
+}
+
+// styledEdge is edge with label already styled; lw is its width.
+func (f frame) styledEdge(left, right string, n int, lead, label string, lw int) string {
 	bar := func(k int) string { return f.st.border.Render(strings.Repeat("─", k)) }
-	lw := ansi.StringWidth(label)
-	if label != "" && lw+4 > n {
+	if lw == 0 || lw+4 > n {
 		label, lw = "", 0
 	}
 	// The right end: " label ─┤", or "─┤" alone.
 	end := f.st.border.Render(right)
 	endW := 0
 	if label != "" {
-		end = " " + f.st.dim.Render(label) + " " + bar(1) + end
+		end = " " + label + " " + bar(1) + end
 		endW = lw + 3
 	}
 	// The left end: "├─ lead ", with at least one ─ before the right end.
@@ -1540,10 +1582,15 @@ func versionLabel(v string) string {
 	if v == "" {
 		return ""
 	}
-	if v[0] >= '0' && v[0] <= '9' {
-		v = "v" + v
+	return "rx " + vPrefix(v)
+}
+
+// vPrefix returns version v with a leading "v" if it starts with a digit.
+func vPrefix(v string) string {
+	if v != "" && v[0] >= '0' && v[0] <= '9' {
+		return "v" + v
 	}
-	return "rx " + v
+	return v
 }
 
 // renderRow draws a candidate as history search draws a line: the value

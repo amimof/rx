@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/amimof/rx/internal/config"
 	"github.com/amimof/rx/internal/shell"
+	"github.com/amimof/rx/internal/update"
 )
 
 func newDoctorCmd() *cobra.Command {
@@ -78,6 +80,7 @@ func runDoctor(shellName string) error {
 			search = "not bound (set search.key, e.g. '^R')"
 		}
 		check("search key", search, nil)
+		doctorUpdate(cfg)
 	}
 
 	reg, err := loadRegistry()
@@ -125,4 +128,28 @@ func runDoctor(shellName string) error {
 		return fmt.Errorf("%d problem(s)", problems)
 	}
 	return nil
+}
+
+// doctorUpdate asks GitHub for the latest release, refreshing the cache the
+// editor reads, and prints it next to this version. Not being able to ask
+// isn't a problem with the setup.
+func doctorUpdate(cfg *config.Config) {
+	const name = "update"
+	switch {
+	case !cfg.UpdateCheck:
+		fmt.Printf("  [-- ] %-11s %s (update_check: false)\n", name, version)
+		return
+	case !update.Release(version):
+		fmt.Printf("  [-- ] %-11s %s (not a release build, not checked)\n", name, version)
+		return
+	}
+	s, err := update.Refresh(context.Background(), updatePath(), update.URL, version)
+	switch {
+	case err != nil:
+		fmt.Printf("  [-- ] %-11s %s (could not check: %v)\n", name, version, err)
+	case update.Newer(version, s.Latest):
+		fmt.Printf("  [ok ] %-11s %s (%s available)\n", name, version, s.Latest)
+	default:
+		fmt.Printf("  [ok ] %-11s %s (up to date)\n", name, version)
+	}
 }
