@@ -29,6 +29,9 @@ type SearchOptions struct {
 	HideLegend bool
 	Height     Height
 	Version    string
+	// Latest and Updates are as in Options.
+	Latest  string
+	Updates <-chan string
 	// Now is the time ages are shown relative to; zero uses time.Now.
 	Now time.Time
 	// Shell is the shell whose syntax commands are highlighted in: zsh,
@@ -106,7 +109,7 @@ func newSearch(o SearchOptions, st styles) *Search {
 	return s
 }
 
-func (s *Search) Init() tea.Cmd { return nil }
+func (s *Search) Init() tea.Cmd { return waitLatest(s.o.Updates) }
 
 // filter recomputes the rows for the query. Without a query they are the
 // lines most recent first; with one, the fuzzy matches ranked by score
@@ -152,6 +155,8 @@ func (s *Search) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			s.width = msg.Width
 		}
 		s.height = msg.Height
+	case latestMsg:
+		s.o.Latest = string(msg)
 	case tea.KeyMsg:
 		return s.key(msg)
 	}
@@ -217,7 +222,7 @@ func (s *Search) typeKey(k tea.KeyMsg) {
 }
 
 func (s *Search) frame() frame {
-	return frame{st: s.st, width: s.width, height: s.height, max: s.o.Height, version: s.o.Version}
+	return frame{st: s.st, width: s.width, height: s.height, max: s.o.Height, version: s.o.Version, latest: s.o.Latest}
 }
 
 // View renders the input line and the matches in a box, as fzf does, with

@@ -47,6 +47,9 @@ variables override them.`,
 		SilenceErrors: true,
 	}
 	root.PersistentFlags().StringVar(&cfgFile, "config", "", "config file (default "+config.Path()+")")
+	// The note is read when the template runs, after --config is parsed.
+	cobra.AddTemplateFunc("versionNote", versionNote)
+	root.SetVersionTemplate(`{{printf "%s version %s" .Name .Version}}{{versionNote}}` + "\n")
 	root.AddCommand(newInitCmd(), newEditCmd(), newSearchCmd(), newIndexCmd(), newCompleteCmd(), newRulesCmd(), newPluginsCmd(), newDoctorCmd())
 	return root
 }

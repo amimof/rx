@@ -41,6 +41,8 @@ type session struct {
 	client *proto.Client
 	sh     *shell.Shell
 	cfg    *config.Config
+	// checked is set once an update check has been started.
+	checked bool
 }
 
 // newSession starts a session. With shellName set, rx was started by the
@@ -160,6 +162,7 @@ func (s *session) edit(e *env, buf string, pos int) error {
 	if store != nil {
 		opts.LastFocus = store.Get(cmd.Name)
 	}
+	opts.Latest, opts.Updates = s.updates()
 	out, err := tui.Run(opts)
 	if err != nil {
 		return s.fail(fmt.Errorf("editor: %w", err))

@@ -50,6 +50,9 @@ type Config struct {
 	FocusLast bool
 	// Legend shows the key legend below the editor (RX_LEGEND).
 	Legend bool
+	// UpdateCheck asks GitHub once a day for a newer release, shown next
+	// to the version on the editor's border (RX_UPDATE_CHECK).
+	UpdateCheck bool
 	// Height is the editor's maximum height in lines or as a percentage
 	// of the terminal (RX_HEIGHT); unset fits it to the terminal.
 	Height tui.Height
@@ -100,7 +103,7 @@ func Load(file string) (*Config, error) {
 	v.SetConfigFile(file)
 	v.SetConfigType("yaml")
 	defaults, searchDefaults := tui.DefaultKeys(), tui.DefaultSearchKeys()
-	settings := []string{"key", "log", "prompt", "input_prompt", "complete", "rules", "focus", "focus_last", "legend", "height", "colorscheme", "search.key"}
+	settings := []string{"key", "log", "prompt", "input_prompt", "complete", "rules", "focus", "focus_last", "legend", "update_check", "height", "colorscheme", "search.key"}
 	for a := range defaults {
 		settings = append(settings, "keys."+a)
 	}
@@ -111,7 +114,7 @@ func Load(file string) (*Config, error) {
 		_ = v.BindEnv(s, envName(s))
 	}
 
-	c := &Config{Key: DefaultKey, Prompt: tui.DefaultPrompt, InputPrompt: tui.DefaultInputPrompt, Rules: tui.RulesLive, FocusLast: true, Legend: true,
+	c := &Config{Key: DefaultKey, Prompt: tui.DefaultPrompt, InputPrompt: tui.DefaultInputPrompt, Rules: tui.RulesLive, FocusLast: true, Legend: true, UpdateCheck: true,
 		Keys: defaults, SearchKeys: searchDefaults, Colorscheme: tui.DefaultScheme, Theme: tui.DefaultTheme()}
 	if err := v.ReadInConfig(); err == nil {
 		c.File = file
@@ -161,7 +164,7 @@ func Load(file string) (*Config, error) {
 	for _, s := range []struct {
 		key string
 		dst *bool
-	}{{"focus_last", &c.FocusLast}, {"legend", &c.Legend}} {
+	}{{"focus_last", &c.FocusLast}, {"legend", &c.Legend}, {"update_check", &c.UpdateCheck}} {
 		if v.IsSet(s.key) {
 			b, err := boolSetting(v, s.key)
 			if err != nil {
@@ -303,7 +306,7 @@ func checkKnown(v *viper.Viper, actions, searchActions tui.Keymap) error {
 	sort.Strings(keys)
 	for _, k := range keys {
 		// The complete and theme sections are checked as they are loaded.
-		if k == "key" || k == "log" || k == "prompt" || k == "input_prompt" || k == "rules" || k == "focus" || k == "focus_last" || k == "legend" || k == "height" || k == "colorscheme" || k == "keys" ||
+		if k == "key" || k == "log" || k == "prompt" || k == "input_prompt" || k == "rules" || k == "focus" || k == "focus_last" || k == "legend" || k == "update_check" || k == "height" || k == "colorscheme" || k == "keys" ||
 			k == "complete" || strings.HasPrefix(k, "complete.") || k == "theme" || strings.HasPrefix(k, "theme.") ||
 			k == "search" || k == "search.key" || k == "search.keys" {
 			continue

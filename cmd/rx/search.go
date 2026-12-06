@@ -43,10 +43,12 @@ func runSearch(shellName, query string) error {
 	if err != nil {
 		return s.fail(err)
 	}
+	latest, updates := s.updates()
 	out, err := tui.RunSearch(tui.SearchOptions{
 		Lines: e.hist.Commands(time.Now()), Query: strings.TrimSpace(query), TTY: tty,
 		Keys: s.cfg.SearchKeys, Prompt: s.cfg.Prompt, Theme: s.cfg.Theme,
 		HideLegend: !s.cfg.Legend, Height: s.cfg.Height, Version: version, Shell: s.sh.Name,
+		Latest: latest, Updates: updates,
 	})
 	tty.Close()
 	if err != nil {

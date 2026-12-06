@@ -255,6 +255,7 @@ rules: live                # when plugin rules run: live, commit or off
 focus: last                # start on the slot last edited, for commands whose plugin sets no focus
 focus_last: true           # remember the slot last edited per command; false turns "last" off everywhere
 legend: true               # show the key legend below the editor
+update_check: true         # ask GitHub once a day for a newer release
 height: 40%                # most lines the editor takes, or % of the terminal; unset fits the terminal
 colorscheme: default       # color preset, e.g. catppuccin or nord; theme roles go on top of it
 keys:                      # editor keys; a list replaces that action's defaults
@@ -347,6 +348,7 @@ theme:
 | `input-prompt` | the symbol before what you type in the editor |
 | `focus` | the `=` or space between the focused flag and its value |
 | `link` | slots linked to the focused one |
+| `update` | a newer release, after the version on the bottom border |
 
 Commands, in the editor and in [history search](#syntax-highlighting), are colored by the highlighting roles `hl-command`, `hl-precommand`, `hl-keyword`, `hl-option`, `hl-string`, `hl-variable`, `hl-subst`, `hl-operator`, `hl-redirect`, `hl-assign`, `hl-glob` and `hl-comment`.
 
@@ -372,6 +374,7 @@ Environment variables override the file:
 | `RX_FOCUS` | `focus` |
 | `RX_FOCUS_LAST` | `focus_last` |
 | `RX_LEGEND` | `legend` |
+| `RX_UPDATE_CHECK` | `update_check` |
 | `RX_HEIGHT` | `height` |
 | `RX_COLORSCHEME` | `colorscheme` |
 | `RX_COMPLETE` | `complete`, as a comma-separated list |
