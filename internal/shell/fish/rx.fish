@@ -148,6 +148,16 @@ function _rx_complete
     _rx_reply $out END
 end
 
+# FORGET <line...>: rx deleted the lines from the history file. Delete them
+# from the session's history too, so Up and fish's own merging of the file
+# don't bring them back. --exact deletes without asking.
+function _rx_forget
+    for l in $argv
+        history delete --exact --case-sensitive -- $l </dev/null >/dev/null 2>&1
+    end
+    _rx_reply END
+end
+
 # The protocol loop. stdin is rx's stdout, stdout the fifo rx reads. The
 # outcome is left in _rx_done, _rx_ended, _rx_run, _rx_line, _rx_cursor
 # and _rx_err.
@@ -166,6 +176,12 @@ function _rx_serve
                 _rx_info $args
             case COMPLETE
                 _rx_complete (_rx_unesc $f[2] | string collect -N -a)
+            case FORGET
+                set -l lines
+                for a in $f[2..-1]
+                    set -a lines (_rx_unesc $a | string collect -N -a)
+                end
+                _rx_forget $lines
             case DONE
                 set -g _rx_line (_rx_unesc $f[3] | string collect -N -a)
                 set -g _rx_cursor $f[2]

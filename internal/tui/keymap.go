@@ -38,6 +38,10 @@ const (
 	ActInsert = "insert"
 	// ActEdit opens the slot editor on the line picked in history search.
 	ActEdit = "edit"
+	// ActDelete deletes from the shell's history: in history search the
+	// picked line, in the editor every line that gave the focused slot the
+	// selected value.
+	ActDelete = "delete"
 )
 
 // Keymap maps editor actions to the keys that trigger them. Keys are named
@@ -64,6 +68,7 @@ func DefaultKeys() Keymap {
 		ActZoom:     {"ctrl+f"},
 		ActQuote:    {"ctrl+y"},
 		ActInsert:   {"alt+i"},
+		ActDelete:   {"alt+x"},
 	}
 }
 
@@ -78,6 +83,7 @@ func DefaultSearchKeys() Keymap {
 		ActDown:   {"down", "ctrl+n"},
 		ActClear:  {"ctrl+u", "ctrl+w"},
 		ActEdit:   {"tab"},
+		ActDelete: {"alt+x"},
 	}
 }
 
@@ -180,8 +186,8 @@ func (k Keymap) item(desc string, actions ...string) string {
 
 // helpItems returns the help line's entries for the editor's own keys,
 // e.g. "^e run". undo is shown only if there is something to undo or the
-// plugin has transforms or rules.
-func (k Keymap) helpItems(undo bool) []string {
+// plugin has transforms or rules, and forget only on a row from history.
+func (k Keymap) helpItems(undo, forget bool) []string {
 	var parts []string
 	add := func(desc string, actions ...string) {
 		if it := k.item(desc, actions...); it != "" {
@@ -198,6 +204,9 @@ func (k Keymap) helpItems(undo bool) []string {
 	add("zoom", ActZoom)
 	add("insert", ActInsert)
 	add("quote", ActQuote)
+	if forget {
+		add("forget", ActDelete)
+	}
 	if undo {
 		add("undo", ActUndo)
 	}
@@ -236,6 +245,7 @@ func (k Keymap) searchHelpItems() []string {
 	add("accept", ActAccept)
 	add("run", ActRun)
 	add("edit", ActEdit)
+	add("delete", ActDelete)
 	add("cancel", ActBack)
 	return parts
 }

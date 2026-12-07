@@ -35,6 +35,12 @@ func fakeShell(t *testing.T, in io.Reader, out io.Writer, delay time.Duration) <
 				fmt.Fprintf(out, "C\t%s\t\tlines\n", Escape(line))
 				fmt.Fprintf(out, "C\thost-a\t\thosts\n")
 				fmt.Fprintf(out, "M\tremote host name\nEND\n")
+			case "FORGET":
+				// Answered only for the lines TestClientForget sends, so a
+				// mangled request times out.
+				if len(f) == 3 && Unescape(f[1]) == "echo a\tb\nc" && Unescape(f[2]) == "ls" {
+					fmt.Fprintf(out, "END\n")
+				}
 			case "DONE":
 				final <- strings.Join(append([]string{f[1], Unescape(f[2])}, f[3:]...), " ")
 				return
@@ -82,6 +88,22 @@ func TestClient(t *testing.T) {
 	}
 	if got := <-final; got != "10 ssh host-a" {
 		t.Errorf("final = %q", got)
+	}
+}
+
+func TestClientForget(t *testing.T) {
+	toShellR, toShellW := io.Pipe()
+	fromShellR, fromShellW := io.Pipe()
+	fakeShell(t, toShellR, fromShellW, 0)
+	c := NewClient("zsh", fromShellR, toShellW)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := c.Forget(ctx, "echo a\tb\nc", "ls"); err != nil {
+		t.Fatal(err)
+	}
+	// The stream is still in sync.
+	if info, err := c.Info(ctx, "k", "__complete"); err != nil || info.Alias != "kubectl" {
+		t.Fatalf("info after forget = %+v, %v", info, err)
 	}
 }
 

@@ -48,6 +48,7 @@ History search gets you close, but then you still have to edit the namespace, th
   - [Insert mode](#insert-mode)
   - [Quoting](#quoting)
   - [History search](#history-search)
+  - [Deleting history](#deleting-history)
 - [Configuration](#configuration)
   - [Config file](#config-file)
   - [Key bindings](#key-bindings)
@@ -139,6 +140,7 @@ Which of these are used can be changed with [completion sources](#completion-sou
 | `Alt+I` | [Insert](#insert-mode): edit the slot's value, or the zoomed part, in place with a cursor |
 | `Ctrl+Y` | [Quote](#quoting) the slot's value: single quotes, double quotes, then only if needed |
 | `Ctrl+Z` | Undo the last edit, along with what [rules](#rules) did after it |
+| `Alt+X` | [Delete](#deleting-history) the selected value from your shell history |
 | `Ctrl+U` / `Ctrl+W` | Clear the search |
 | `Esc` | Clear the search, press again to cancel |
 | `Ctrl+C` | Cancel |
@@ -227,6 +229,7 @@ Press the key and a list of your history opens below the prompt, most recent fir
 | `Enter` | Put the command in the prompt |
 | `Ctrl+E` | Put the command in the prompt and run it |
 | `Tab` | Open the command in the editor, to change its slots before putting it in the prompt |
+| `Alt+X` | [Delete](#deleting-history) the command from your shell history |
 | `Ctrl+U` / `Ctrl+W` | Clear the search |
 | `Esc` | Clear the search, press again to cancel |
 | `Ctrl+C` | Cancel |
@@ -238,6 +241,21 @@ The keys are set under `search.keys`, separately from the editor's (see [Key bin
 #### Syntax highlighting
 
 Commands are colored by their syntax, here and in the editor's command line, like [zsh-syntax-highlighting](https://github.com/zsh-users/zsh-syntax-highlighting) does in the prompt: command names, precommands such as `sudo`, keywords, options, strings, variables, substitutions, operators, redirections, assignments, globs and comments. The coloring comes from the text alone, so unlike zsh-syntax-highlighting it doesn't mark commands that don't exist. Matched characters are bold and underlined, and the selected row has a background. The colors can be changed in the [theme](#theme).
+
+### Deleting history
+
+Alt-X (`delete`) removes typos and one-off commands from your shell history, so neither rx nor your shell suggests them again.
+
+- **In history search** it deletes the selected command. Every copy of it goes, since the search lists each command once.
+- **In the editor** it deletes the selected suggestion of the focused slot: every history line where this command gave that slot that value, aliases included and also inside pipelines. On kubectl's `-n` with the typo `prodcution` selected, it deletes every `kubectl … -n prodcution` line, and `k …` ones if `k` is an alias of kubectl. The status line says how many lines went. The row disappears, or keeps its other sources, e.g. `[zsh]` if the shell's completion lists it too. The key works only on suggestions from history, on values: not on `+ flag` or while zoomed in.
+
+Deleting can't be undone. rx rewrites your history file and tells the shell to drop the lines from the session's history too, so Up doesn't bring them back and the shell doesn't write them back when it exits:
+
+- zsh rereads the edited file into a new history list (`fc -p`), so nothing of the session is lost.
+- bash deletes the entries with `history -d`.
+- fish deletes them with `history delete`.
+
+Shells started before upgrading rx run the old widget, which doesn't know this request. The lines are still deleted from the file, but rx shows an error and the shell stops offering its completions until you leave the editor. Open a new shell to use the new widget.
 
 ## Configuration
 
@@ -275,10 +293,12 @@ keys:                      # editor keys; a list replaces that action's defaults
   zoom:      [ctrl+f]       # edit one part of the focused value
   insert:    [alt+i]        # edit the focused value in place with a cursor
   quote:     [ctrl+y]       # cycle how the focused value is quoted
+  delete:    [alt+x]        # delete the selected value's lines from history
 search:                    # history search
   key: ""                  # key that opens it, e.g. "^R"; empty leaves it unbound
   keys:                    # its keys, as above
     edit: [tab]            # open the picked command in the editor
+    delete: [alt+x]        # delete the picked command from history
 theme:                     # editor colors; a role replaces that role's style in the colorscheme
   flag:   "#5f87ff"        # a string sets only the text color
   value:  { fg: 2, bold: true }
@@ -291,7 +311,7 @@ theme:                     # editor colors; a role replaces that role's style in
 - Keys are named like `ctrl+e`, `alt+y`, `shift+tab`, `enter`, `esc`, `up`.
 - A list replaces that action's defaults. An empty list (`drop: []`) unbinds an action.
 - Single characters and space can't be bound, since they type into the search.
-- History search keys are set under `search.keys`, with the actions `accept`, `run`, `edit`, `cancel`, `back`, `up`, `down` and `clear`.
+- History search keys are set under `search.keys`, with the actions `accept`, `run`, `edit`, `delete`, `cancel`, `back`, `up`, `down` and `clear`.
 
 ### Trigger key
 
@@ -560,7 +580,7 @@ Positionals are not yet scoped to subcommands. `kubectl logs my-pod` as typed ha
 
 ### zsh
 
-- Before [history search](#history-search) opens, rx writes the session's new commands to `$HISTFILE` (`fc -AI`) unless `INC_APPEND_HISTORY` or `SHARE_HISTORY` already does.
+- Before the editor or [history search](#history-search) opens, rx writes the session's new commands to `$HISTFILE` (`fc -AI`) unless `INC_APPEND_HISTORY` or `SHARE_HISTORY` already does. This lets rx suggest them, and keeps them when [deleting history](#deleting-history) rereads the file.
 - The history search key is only bound in emacs and vi insert mode, so vi's command mode keeps Ctrl-R as redo.
 
 ### bash

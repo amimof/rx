@@ -33,7 +33,7 @@ func TestResolve(t *testing.T) {
 func TestRegistry(t *testing.T) {
 	for _, n := range Names() {
 		s, ok := Lookup(n)
-		if !ok || s.Name != n || s.Script == nil || s.HistFile == nil || s.ReadHistory == nil {
+		if !ok || s.Name != n || s.Script == nil || s.HistFile == nil || s.ReadHistory == nil || s.DeleteHistory == nil {
 			t.Errorf("shell %q incomplete: %+v", n, s)
 		}
 		if !strings.Contains(s.Script(ScriptOptions{Bin: "/bin/rx"}), "/bin/rx") {

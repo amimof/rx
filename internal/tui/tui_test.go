@@ -840,6 +840,123 @@ func TestHistoryRanksFirst(t *testing.T) {
 	}
 }
 
+// TestForget checks that alt+x deletes the selected history value of the
+// focused slot through Forget, drops it from the index, and takes the
+// history source off its row, dropping the row if nothing else lists it.
+func TestForget(t *testing.T) {
+	es, _ := history.ReadZsh(strings.NewReader(": 1:0;k get pods -n monitoring\n: 2:0;k get pods -n oldns\n: 3:0;k get pods -n oldns\n"))
+	reg := spec.NewRegistry()
+	_ = reg.LoadFS(plugins.FS, "")
+	x := history.Build(es, spec.Classifier{Specs: reg, Aliases: spec.Aliases{"k": "kubectl"}})
+	h := newHarness(t, "k get pods -n default", x)
+	h.m.width = 120
+	var calls []string
+	var fail error
+	h.m.o.Forget = func(key, value string) (int, error) {
+		if fail != nil {
+			return 0, fail
+		}
+		calls = append(calls, key+"="+value)
+		return 2, nil
+	}
+	if h.m.cmd.Slots[h.m.focus].Key != "namespace" {
+		t.Fatalf("focused %q", h.m.cmd.Slots[h.m.focus].Key)
+	}
+	pick := func(v string) {
+		t.Helper()
+		if h.m.sel = h.m.rowIndex(v); h.m.sel < 0 {
+			t.Fatalf("no row %q in %+v", v, h.m.rows)
+		}
+	}
+	forget := func() tea.Cmd {
+		t.Helper()
+		_, cmd := h.m.Update(alt("x"))
+		if cmd != nil {
+			h.m.Update(cmd())
+		}
+		return cmd
+	}
+	legend := func() string { return ansi.Strip(h.m.help()) }
+
+	// A row only history lists goes, and the selection stays in place.
+	pick("oldns")
+	if !strings.Contains(legend(), "M-x forget") {
+		t.Fatalf("legend on a history row:\n%s", legend())
+	}
+	at := h.m.sel
+	if forget() == nil || h.m.rowIndex("oldns") >= 0 || h.m.sel != min(at, len(h.m.rows)-1) {
+		t.Fatalf("after forgetting oldns: rows %+v, sel %d", h.m.rows, h.m.sel)
+	}
+	if h.m.notice != "deleted 2 history lines" {
+		t.Errorf("notice %q", h.m.notice)
+	}
+	for _, c := range x.Candidates("kubectl", "namespace", time.Now()) {
+		if c.Value == "oldns" {
+			t.Fatal("oldns still in the index")
+		}
+	}
+	// A row the shell's completion lists too stays, without history.
+	pick("monitoring")
+	forget()
+	if i := h.m.rowIndex("monitoring"); i < 0 || strings.Join(h.m.rows[i].sources, ",") != "cli" {
+		t.Fatalf("monitoring row after forgetting: %+v", h.m.rows)
+	}
+	if want := "namespace=oldns,namespace=monitoring"; strings.Join(calls, ",") != want {
+		t.Fatalf("Forget calls %q, want %q", calls, want)
+	}
+	// A row not from history: nothing to delete.
+	pick("monitoring")
+	if strings.Contains(legend(), "forget") {
+		t.Errorf("legend offers forget on a cli row:\n%s", legend())
+	}
+	if forget() != nil || !strings.Contains(h.m.notice, "pick a value from history") {
+		t.Fatalf("cli row: notice %q", h.m.notice)
+	}
+	// Tab away and back: oldns doesn't come back from the index.
+	h.keys(key(tea.KeyTab), key(tea.KeyShiftTab))
+	if h.m.rowIndex("oldns") >= 0 {
+		t.Fatal("oldns listed again after refocusing")
+	}
+
+	// A failure keeps the row and shows the error.
+	es, _ = history.ReadZsh(strings.NewReader(": 1:0;k get pods -n keep\n"))
+	h.m.o.History = history.Build(es, spec.Classifier{Specs: reg, Aliases: spec.Aliases{"k": "kubectl"}})
+	h.keys(key(tea.KeyTab), key(tea.KeyShiftTab))
+	pick("keep")
+	fail = io.ErrUnexpectedEOF
+	forget()
+	if h.m.rowIndex("keep") < 0 || h.m.errText != "delete from history: unexpected EOF" {
+		t.Fatalf("after a failure: rows %+v, error %q", h.m.rows, h.m.errText)
+	}
+	fail = nil
+
+	// Insert mode takes the key.
+	pick("keep")
+	h.keys(alt("i"))
+	if forget() != nil || h.m.insert == nil {
+		t.Fatal("alt+x in insert mode")
+	}
+	h.keys(key(tea.KeyEsc))
+	// Zoomed in, rows are parts of values.
+	pick("keep")
+	h.m.zoom = &zoomState{}
+	if forget() != nil || !strings.Contains(h.m.notice, "zoom out") {
+		t.Fatalf("zoomed: notice %q", h.m.notice)
+	}
+	h.m.zoom = nil
+	// "+ flag" lists flag names, which aren't values.
+	h.m.focus = len(h.m.cmd.Slots)
+	h.m.refocus()
+	h.pump()
+	h.m.sel = 0
+	if forget() != nil || !strings.Contains(h.m.notice, "only values") {
+		t.Fatalf("+ flag: notice %q", h.m.notice)
+	}
+	if strings.Contains(legend(), "forget") {
+		t.Errorf("legend offers forget on + flag:\n%s", legend())
+	}
+}
+
 func TestViewBox(t *testing.T) {
 	for _, width := range []int{80, 40} {
 		h := newHarness(t, "k get pods -n monitoring -o wide --selector app=a-very-long-label-value", nil)

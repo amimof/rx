@@ -166,6 +166,18 @@ _rx_complete() {
   _rx_reply "${out[@]}" END
 }
 
+# FORGET <line...>: rx deleted the lines from $HISTFILE, which holds the
+# whole session (_rx_run flushed it). zsh can't drop single entries from
+# its history list, so fc -p switches to a new list read from the file,
+# which zsh keeps writing to $HISTFILE. Shrinking HISTSIZE and fc -R would
+# not do: zsh always keeps the newest entry, often the deleted line.
+_rx_forget() {
+  if [[ -n $HISTFILE && -r $HISTFILE ]]; then
+    fc -p -- "$HISTFILE" "$HISTSIZE" "$SAVEHIST" 2>/dev/null
+  fi
+  _rx_reply END
+}
+
 # _rx_run SUBCOMMAND: runs `rx SUBCOMMAND` (edit or search) on the buffer,
 # answers its requests until it ends and sets the buffer from DONE.
 _rx_run() {
@@ -188,6 +200,13 @@ _rx_run() {
   done
   local -x RX_ALIASES=${(pj:\n:)al}
   local -x RX_HISTFILE=${HISTFILE:-$HOME/.zsh_history}
+  # Without these options zsh writes $HISTFILE only on exit. fc -AI appends
+  # the session's new commands now, so rx sees them and FORGET can reload
+  # the file without losing any, and zsh won't append them again.
+  if [[ -n $HISTFILE && $options[incappendhistory] != on && $options[sharehistory] != on &&
+        $options[incappendhistorytime] != on ]]; then
+    fc -AI 2>/dev/null
+  fi
 
   local req done=0 ended=0 run=0 err= d= r= a
   local -a f iargs
@@ -218,6 +237,7 @@ _rx_run() {
             done
             _rx_info "${(@)iargs}" ;;
           (COMPLETE) _rx_unesc "$f[2]"; _rx_complete "$REPLY" ;;
+          (FORGET) _rx_forget ;;
           (DONE)
             _rx_unesc "$f[3]"
             BUFFER=$REPLY
@@ -261,12 +281,6 @@ zle -N rx-edit
 # rx-search: search history for a command, starting with the buffer as the
 # query.
 rx-search() {
-  # Without these options zsh writes $HISTFILE only on exit. fc -AI appends
-  # the session's new commands now, and zsh won't append them again.
-  if [[ -n $HISTFILE && $options[incappendhistory] != on && $options[sharehistory] != on &&
-        $options[incappendhistorytime] != on ]]; then
-    fc -AI 2>/dev/null
-  fi
   _rx_run search
 }
 zle -N rx-search

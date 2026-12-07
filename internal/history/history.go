@@ -3,7 +3,6 @@
 package history
 
 import (
-	"bufio"
 	"bytes"
 	"crypto/sha256"
 	"encoding/gob"
@@ -53,44 +52,36 @@ func unmetafy(b []byte) []byte {
 	return out
 }
 
-// ReadZsh parses a zsh history file in plain or EXTENDED_HISTORY format.
-func ReadZsh(r io.Reader) ([]Entry, error) {
+// read parses a whole history file with split.
+func read(r io.Reader, split splitter) ([]Entry, error) {
 	data, err := io.ReadAll(r)
 	if err != nil {
 		return nil, err
 	}
-	data = unmetafy(data)
-	var out []Entry
-	sc := bufio.NewScanner(bytes.NewReader(data))
-	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
-	var cur *Entry
-	cont := false
-	for sc.Scan() {
-		line := sc.Text()
-		if cont && cur != nil {
-			cur.Cmd += "\n" + line
-		} else {
-			e := Entry{Cmd: line}
-			// ": 1700000000:0;cmd"
-			if strings.HasPrefix(line, ": ") {
-				if semi := strings.IndexByte(line, ';'); semi > 0 {
-					ts, _, _ := strings.Cut(line[2:semi], ":")
-					if t, err := strconv.ParseInt(ts, 10, 64); err == nil {
-						e = Entry{Time: t, Cmd: line[semi+1:]}
-					}
-				}
-			}
-			out = append(out, e)
-			cur = &out[len(out)-1]
-		}
-		// zsh escapes embedded newlines with a trailing backslash.
-		cont = strings.HasSuffix(cur.Cmd, "\\")
-		if cont {
-			cur.Cmd = strings.TrimSuffix(cur.Cmd, "\\")
-		}
-	}
-	return out, sc.Err()
+	return entries(split(data)), nil
 }
+
+// ReadZsh parses a zsh history file in plain or EXTENDED_HISTORY format.
+func ReadZsh(r io.Reader) ([]Entry, error) { return read(r, splitZsh) }
+
+// zshExtended parses an EXTENDED_HISTORY line, ": 1700000000:0;cmd".
+func zshExtended(line string) (int64, string, bool) {
+	if !strings.HasPrefix(line, ": ") {
+		return 0, "", false
+	}
+	semi := strings.IndexByte(line, ';')
+	if semi <= 0 {
+		return 0, "", false
+	}
+	ts, _, _ := strings.Cut(line[2:semi], ":")
+	t, err := parseInt(ts)
+	if err != nil {
+		return 0, "", false
+	}
+	return t, line[semi+1:], true
+}
+
+func parseInt(s string) (int64, error) { return strconv.ParseInt(s, 10, 64) }
 
 // bashTimestamp reports whether line is a HISTTIMEFORMAT timestamp line
 // ("#1700000000") and returns the time.
@@ -107,56 +98,12 @@ func bashTimestamp(line string) (int64, bool) {
 	return t, err == nil
 }
 
-// ReadBash parses a bash history file. Without HISTTIMEFORMAT every line is
-// a command. With it, bash writes a "#<unix time>" line before each command,
-// and the lines up to the next timestamp are one command (multi-line
-// commands saved with lithist).
-func ReadBash(r io.Reader) ([]Entry, error) {
-	var out []Entry
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
-	// stamped is set by a timestamp line: the following lines up to the
-	// next timestamp belong to one entry.
-	stamped, open := false, false
-	var ts int64
-	for sc.Scan() {
-		line := sc.Text()
-		if t, ok := bashTimestamp(line); ok {
-			stamped, open, ts = true, false, t
-			continue
-		}
-		if stamped && open {
-			out[len(out)-1].Cmd += "\n" + line
-			continue
-		}
-		out = append(out, Entry{Time: ts, Cmd: line})
-		open = stamped
-	}
-	return out, sc.Err()
-}
+// ReadBash parses a bash history file; see splitBash.
+func ReadBash(r io.Reader) ([]Entry, error) { return read(r, splitBash) }
 
-// ReadFish parses a fish history file. Each entry starts with a
-// "- cmd: <command>" line, followed by "  when: <unix time>" and an optional
-// "  paths:" list. fish escapes backslashes and newlines in the command.
-// Other lines are skipped.
-func ReadFish(r io.Reader) ([]Entry, error) {
-	var out []Entry
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
-	for sc.Scan() {
-		line := sc.Text()
-		if cmd, ok := strings.CutPrefix(line, "- cmd: "); ok {
-			out = append(out, Entry{Cmd: unescapeFish(cmd)})
-			continue
-		}
-		if ts, ok := strings.CutPrefix(line, "  when: "); ok && len(out) > 0 {
-			if t, err := strconv.ParseInt(ts, 10, 64); err == nil {
-				out[len(out)-1].Time = t
-			}
-		}
-	}
-	return out, sc.Err()
-}
+// ReadFish parses a fish history file; see splitFish. Lines that belong to
+// no entry are skipped.
+func ReadFish(r io.Reader) ([]Entry, error) { return read(r, splitFish) }
 
 // unescapeFish reverses fish's history escaping: \\ is a backslash and \n
 // a newline; any other backslash stands for itself.
@@ -377,6 +324,15 @@ func (x *Index) Candidates(cmd, key string, now time.Time) []Candidate {
 	return out
 }
 
+// Forget drops value from cmd's slot key, after the history lines that
+// used it were deleted.
+func (x *Index) Forget(cmd, key, value string) {
+	if x == nil {
+		return
+	}
+	delete(x.Values[cmd][key], value)
+}
+
 // Line is a distinct history line.
 type Line struct {
 	Cmd   string
@@ -442,11 +398,9 @@ func Load(histfile, cacheDir, salt string, read Reader, c spec.Classifier) (*Ind
 	if err != nil {
 		return nil, err
 	}
-	h := sha256.Sum256(fmt.Appendf(nil, "v4\x00%s\x00%s", histfile, salt))
-	cachePath := ""
+	cachePath := cacheFile(histfile, cacheDir, salt)
 	var x *Index
-	if cacheDir != "" {
-		cachePath = filepath.Join(cacheDir, "history-"+hex.EncodeToString(h[:8])+".gob")
+	if cachePath != "" {
 		x = readCache(cachePath)
 	}
 	if x != nil && !x.validPrefix(f, fi.Size()) {
@@ -472,6 +426,25 @@ func Load(histfile, cacheDir, salt string, read Reader, c spec.Classifier) (*Ind
 		_ = writeCache(cacheDir, cachePath, x)
 	}
 	return x, nil
+}
+
+// cacheFile is the file Load caches the index of histfile in, or "" for
+// no cache.
+func cacheFile(histfile, cacheDir, salt string) string {
+	if cacheDir == "" {
+		return ""
+	}
+	h := sha256.Sum256(fmt.Appendf(nil, "v4\x00%s\x00%s", histfile, salt))
+	return filepath.Join(cacheDir, "history-"+hex.EncodeToString(h[:8])+".gob")
+}
+
+// DropCache removes the index Load cached for histfile, after the file was
+// rewritten. Load would notice a shorter file, but not one that has since
+// grown past its old size.
+func DropCache(histfile, cacheDir, salt string) {
+	if p := cacheFile(histfile, cacheDir, salt); p != "" {
+		os.Remove(p)
+	}
 }
 
 func readTail(f *os.File, size int64) []byte {
