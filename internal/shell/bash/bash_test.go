@@ -492,6 +492,60 @@ func TestWidgetSearch(t *testing.T) {
 	}
 }
 
+// FORGET drops lines rx deleted from $HISTFILE from bash's history list
+// too, so Up doesn't bring them back and bash doesn't write them back on
+// exit, without losing the session's other commands.
+func TestWidgetForget(t *testing.T) {
+	for _, opts := range []string{"", "shopt -s histappend"} {
+		t.Run(opts, func(t *testing.T) {
+			s := fake(t, req("FORGET", "fixture gone", "fixture gone2"), req("CANCEL"))
+			fakeRx, _ := filepath.Abs("../testdata/fake-rx")
+			// rx deletes the lines from the file before it sends FORGET.
+			s.write("stub-rx", "#!/bin/sh\ngrep -v 'fixture gone' \"$RX_HISTFILE\" >\"$RX_HISTFILE.new\"; mv \"$RX_HISTFILE.new\" \"$RX_HISTFILE\"\nexec "+fakeRx+" \"$@\"\n")
+			s.write("hist", "fixture old\nfixture gone2\n")
+			// bash reads $HISTFILE itself, after the rc file.
+			s.rc(opts + "\n_rx_bin=" + s.dir + "/stub-rx; _rx_search_key='^R'; rx-bind")
+			var steps []string
+			for _, c := range []string{"fixture one", "fixture two", "fixture gone"} {
+				steps = append(steps, "key:"+c+"\r", "expect:> ")
+			}
+			steps = append(steps, "key:\x12", "file:"+filepath.Join(s.dir, "resp.1"), "sleep:0.3",
+				// Up recalls the last command left: "fixture gone" is gone.
+				"key:\x1b[A", "sleep:0.2", "key:\r", "expect:> ",
+				"key:history >| "+s.dir+"/mem\r", "file:"+filepath.Join(s.dir, "mem"), "sleep:0.2",
+				// A command after FORGET, which bash must still save on exit.
+				"key:fixture after\r", "expect:> ", "key:exit\r", "sleep:0.5")
+			s.run(steps...)
+			if got := s.read("resp.1"); got != "END\n" {
+				t.Errorf("FORGET response = %q", got)
+			}
+			ran := strings.Split(strings.TrimSpace(s.read("ran")), "\n")
+			if len(ran) < 4 || ran[3] != "fixture two" {
+				t.Errorf("Up recalled the wrong command: ran %q", ran)
+			}
+			mem := s.read("mem")
+			for _, want := range []string{"fixture old", "fixture one", "fixture two"} {
+				if !strings.Contains(mem, want) {
+					t.Errorf("history list lost %q:\n%s", want, mem)
+				}
+			}
+			if strings.Contains(mem, "fixture gone") {
+				t.Errorf("history list still has the deleted lines:\n%s", mem)
+			}
+			hist := s.read("hist")
+			// fixture two ran twice, the second time recalled with Up.
+			for want, n := range map[string]int{"fixture old": 1, "fixture one": 1, "fixture two": 2, "fixture after": 1} {
+				if got := strings.Count(hist, want+"\n"); got != n {
+					t.Errorf("history file after exit has %q %d times, want %d:\n%s", want, got, n, hist)
+				}
+			}
+			if strings.Contains(hist, "fixture gone") {
+				t.Errorf("deleted lines written back on exit:\n%s", hist)
+			}
+		})
+	}
+}
+
 // Failures are shown below the prompt instead of silently doing nothing.
 func TestWidgetErrorMessages(t *testing.T) {
 	tests := []struct {

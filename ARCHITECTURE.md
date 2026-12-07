@@ -26,6 +26,7 @@ Go's stdout is a request channel to zsh, and its stdin carries zsh's replies. Th
 |---|---|---|
 | rx → zsh | `INFO <word> <marker…>` | `_rx_info`: alias expansion, `$_comps[cmd]`, and the first marker (e.g. `__complete` for cobra) found in that function |
 | rx → zsh | `COMPLETE <line>` | `_rx_complete`: runs real zsh completion and streams back `C`/`M` lines, then `END` |
+| rx → zsh | `FORGET <line…>` | `_rx_forget`: drops lines rx deleted from `$HISTFILE` from the history list (see [Deleting history](#deleting-history-actdelete)), then `END` |
 | rx → zsh | `DONE <cursor> <line> [run]` | sets `BUFFER`/`CURSOR`, ends the loop; with `run` (Ctrl-E) it then calls `zle accept-line` |
 | rx → zsh | `CANCEL` / `ERROR <msg>` | restores the original buffer, optionally `zle -M` |
 
@@ -78,9 +79,8 @@ Then `compstate[insert]`/`list` are cleared so nothing gets shown or inserted. C
 
 ## History search (`rx search`)
 
-`rx-search` is a second widget, bound only when `search.key` (`RX_SEARCH_KEY`) is set. Each shell's loop is shared by both widgets: `_rx_run <subcommand>` in zsh, `_rx_widget`/`_rx_session` in bash and `_rx_widget` in fish. They differ in three ways:
+`rx-search` is a second widget, bound only when `search.key` (`RX_SEARCH_KEY`) is set. Each shell's loop is shared by both widgets: `_rx_run <subcommand>` in zsh, `_rx_widget`/`_rx_session` in bash and `_rx_widget` in fish. The loop first writes the session's history to the file (zsh `fc -AI` unless `INC_APPEND_HISTORY`/`SHARE_HISTORY` already does, bash `history -a`, fish `history save`). The widgets differ in two ways:
 - `rx-search` accepts an empty buffer.
-- zsh first runs `fc -AI` unless `INC_APPEND_HISTORY`/`SHARE_HISTORY` already writes history.
 - The key is bound in emacs and vi insert mode only, so vi command mode keeps Ctrl-R.
 
 In bash the key is a macro over a third internal sequence, `\C-x\C-^s`, followed by `\C-x\C-^a`, so Ctrl-E can run the line.
@@ -96,7 +96,16 @@ In bash the key is a macro over a third internal sequence, `\C-x\C-^s`, followed
 The outcome is handled by `cmd/rx/search.go`:
 - Accept or run sends `DONE` directly.
 - `edit` calls `session.edit`, the same code `rx edit` runs, on the picked line with the cursor at its end. The search view is empty on quit, so the editor's inline program starts on a clean area.
-- The widget is still serving requests, so the editor's shell completion works unchanged.
+- The widget is still serving requests, so the editor's shell completion works unchanged. If a line was deleted during the search, the environment is loaded again first, so the editor's index doesn't have it.
+
+## Deleting history (`ActDelete`)
+
+Alt-X deletes from the shell's history: in search the picked line (`history.ExactLine`), in the editor every line that gave the focused slot the selected history value (`history.SlotValue`, which parses and classifies each entry as `Index.add` does, with the same classifier, so it finds exactly the lines behind the candidate). Both go through `session.forget` (`cmd/rx/edit.go`):
+1. `history.Rewrite` runs the shell's `Deleter` (`Shell.DeleteHistory`) over the whole file and replaces it through a temporary file. A deleter shares its format's record splitter (`internal/history/records.go`) with the reader, so they decode entries the same way. It drops the matching records and keeps every other byte as it was, and returns the distinct commands removed.
+2. `history.DropCache` removes the cached index, which `Load` would otherwise only invalidate once the file shrank.
+3. Under the widget, `FORGET <line…>` asks the shell to drop the commands from its in-memory history, so Up doesn't recall them and the shell doesn't write them back on exit. zsh can't delete single entries, so `_rx_forget` runs `fc -p $HISTFILE`, a new list read from the edited file (the loop flushed the session before rx started). Shrinking `HISTSIZE` and `fc -R` would not do, since zsh always keeps the newest entry. bash lists its history with a marker as `HISTTIMEFORMAT` to find each entry's first line, deletes the matches with `history -d` newest first, then `history -a`: `history -d` lowers the count of new entries bash appends on exit, though the entries were in the file already. `history -c` and `-r` would leave readline's history position at the start. fish runs `history delete --exact --case-sensitive`.
+
+`Options.Forget` and `SearchOptions.Delete` run as `tea.Cmd`s, outside the event loop. The editor's `forgotMsg` handler drops the value from `Options.History` (`Index.Forget`) on the event loop, so it doesn't come back on refocus, and takes `history` off the row's sources, dropping the row if none are left. Other values' statistics still count the deleted lines until the next start rebuilds the index.
 
 ## Summary
 

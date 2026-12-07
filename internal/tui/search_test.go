@@ -143,6 +143,64 @@ func TestSearchCustomKeys(t *testing.T) {
 	}
 }
 
+// TestSearchDelete checks that alt+x deletes the selected line through
+// Delete, and drops it from the list, keeping the selection in place.
+func TestSearchDelete(t *testing.T) {
+	var deleted []string
+	var fail error
+	s := newTestSearch("")
+	s.o.Delete = func(line string) error {
+		if fail != nil {
+			return fail
+		}
+		deleted = append(deleted, line)
+		return nil
+	}
+	del := func() {
+		t.Helper()
+		_, cmd := s.Update(alt("x"))
+		if cmd == nil {
+			t.Fatal("alt+x returned no command")
+		}
+		s.Update(cmd())
+	}
+	s.press(key(tea.KeyDown))
+	del()
+	if got := s.rowCmds(); len(got) != 4 || got[1] != "for f in a b; do\necho $f\ndone" || s.sel != 1 {
+		t.Fatalf("after deleting row 1: rows %q, sel %d", got, s.sel)
+	}
+	if len(s.o.Lines) != 4 || len(s.cmds) != 4 {
+		t.Fatalf("%d lines, %d cmds left", len(s.o.Lines), len(s.cmds))
+	}
+	// With a query, and on the last row.
+	s.press(typ("make"))
+	del()
+	if len(s.rows) != 0 || s.sel != 0 {
+		t.Fatalf("after deleting the only match: rows %q, sel %d", s.rowCmds(), s.sel)
+	}
+	if want := []string{"kubectl get pods -n production", "make test"}; strings.Join(deleted, ",") != strings.Join(want, ",") {
+		t.Fatalf("deleted %q, want %q", deleted, want)
+	}
+	// Nothing to delete: no command.
+	if _, cmd := s.Update(alt("x")); cmd != nil {
+		t.Fatal("alt+x with no rows returned a command")
+	}
+	// A failure keeps the line and shows the error until the next key.
+	s.press(key(tea.KeyCtrlU))
+	fail = io.ErrUnexpectedEOF
+	del()
+	if len(s.rows) != 3 || !strings.Contains(ansi.Strip(s.View()), "delete from history: unexpected EOF") {
+		t.Fatalf("after a failure: rows %q\n%s", s.rowCmds(), ansi.Strip(s.View()))
+	}
+	s.press(key(tea.KeyDown))
+	if strings.Contains(ansi.Strip(s.View()), "unexpected EOF") {
+		t.Fatal("error still shown after a key")
+	}
+	if !strings.Contains(ansi.Strip(s.View()), "M-x delete") {
+		t.Fatalf("legend lacks M-x delete:\n%s", ansi.Strip(s.View()))
+	}
+}
+
 func TestSearchView(t *testing.T) {
 	s := newTestSearch("")
 	s.Update(tea.WindowSizeMsg{Width: 60, Height: 40})

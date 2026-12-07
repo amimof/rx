@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -13,6 +15,7 @@ import (
 	"github.com/amimof/rx/internal/config"
 	"github.com/amimof/rx/internal/engine"
 	"github.com/amimof/rx/internal/focus"
+	"github.com/amimof/rx/internal/history"
 	"github.com/amimof/rx/internal/parse"
 	"github.com/amimof/rx/internal/shell"
 	"github.com/amimof/rx/internal/shell/proto"
@@ -96,6 +99,31 @@ func (s *session) done(line string, cursor int, run bool) error {
 	return nil
 }
 
+// forgetTimeout limits how long the widget may take to drop lines from
+// the shell's history. A widget from before FORGET never answers.
+const forgetTimeout = 2 * time.Second
+
+// forget deletes the entries match accepts from the shell's history file
+// and, under the widget, from the shell's in-memory history. It returns
+// how many entries it deleted. e's index still counts them; the cache is
+// dropped so the next start rebuilds it.
+func (s *session) forget(e *env, match func(string) bool) (int, error) {
+	hf := histFile(s.sh)
+	removed, n, err := history.Rewrite(hf, s.sh.DeleteHistory, match)
+	if err != nil || n == 0 {
+		return n, err
+	}
+	history.DropCache(hf, cacheDir(), e.salt())
+	if s.client != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), forgetTimeout)
+		defer cancel()
+		if err := s.client.Forget(ctx, removed...); err != nil {
+			return n, fmt.Errorf("deleted from %s, but the shell still has it; open a new shell if rx was upgraded (%w)", hf, err)
+		}
+	}
+	return n, nil
+}
+
 func runEdit(shellName string, cursor int, buf string) error {
 	s, err := newSession(shellName)
 	if err != nil {
@@ -163,6 +191,12 @@ func (s *session) edit(e *env, buf string, pos int) error {
 		opts.LastFocus = store.Get(cmd.Name)
 	}
 	opts.Latest, opts.Updates = s.updates()
+	// The index was built with this classifier, so SlotValue finds exactly
+	// the lines behind a history candidate.
+	cls, name := *e.cls, cmd.Name
+	opts.Forget = func(key, value string) (int, error) {
+		return s.forget(e, history.SlotValue(cls, name, key, value))
+	}
 	out, err := tui.Run(opts)
 	if err != nil {
 		return s.fail(fmt.Errorf("editor: %w", err))

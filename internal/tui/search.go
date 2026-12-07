@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sort"
 	"time"
 
@@ -32,6 +33,9 @@ type SearchOptions struct {
 	// Latest and Updates are as in Options.
 	Latest  string
 	Updates <-chan string
+	// Delete, if not nil, deletes every entry of line from the shell's
+	// history (ActDelete). It runs outside the event loop.
+	Delete func(line string) error
 	// Now is the time ages are shown relative to; zero uses time.Now.
 	Now time.Time
 	// Shell is the shell whose syntax commands are highlighted in: zsh,
@@ -90,6 +94,14 @@ type Search struct {
 	width, height int
 	outcome       SearchOutcome
 	quitting      bool
+	// errText is the last failed delete, until the next key.
+	errText string
+}
+
+// deletedMsg reports that SearchOptions.Delete deleted line from history.
+type deletedMsg struct {
+	line string
+	err  error
 }
 
 func newSearch(o SearchOptions, st styles) *Search {
@@ -157,10 +169,40 @@ func (s *Search) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		s.height = msg.Height
 	case latestMsg:
 		s.o.Latest = string(msg)
+	case deletedMsg:
+		s.deleted(msg)
 	case tea.KeyMsg:
 		return s.key(msg)
 	}
 	return s, nil
+}
+
+// delete deletes the selected line from history (ActDelete).
+func (s *Search) delete() tea.Cmd {
+	if s.o.Delete == nil || s.sel < 0 || s.sel >= len(s.rows) {
+		return nil
+	}
+	line, del := s.rows[s.sel].line.Cmd, s.o.Delete
+	return func() tea.Msg { return deletedMsg{line: line, err: del(line)} }
+}
+
+// deleted drops a deleted line from the list, keeping the selection on the
+// row that took its place.
+func (s *Search) deleted(msg deletedMsg) {
+	if msg.err != nil {
+		s.errText = "delete from history: " + msg.err.Error()
+		return
+	}
+	i := slices.IndexFunc(s.o.Lines, func(l history.Line) bool { return l.Cmd == msg.line })
+	if i < 0 {
+		return
+	}
+	s.o.Lines = slices.Delete(slices.Clone(s.o.Lines), i, i+1)
+	s.cmds = slices.Delete(s.cmds, i, i+1)
+	delete(s.kinds, msg.line)
+	keep := s.sel
+	s.filter()
+	s.sel = max(min(keep, len(s.rows)-1), 0)
 }
 
 func (s *Search) quit(o SearchOutcome) (tea.Model, tea.Cmd) {
@@ -169,7 +211,10 @@ func (s *Search) quit(o SearchOutcome) (tea.Model, tea.Cmd) {
 }
 
 func (s *Search) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
+	s.errText = ""
 	switch s.act[k.String()] {
+	case ActDelete:
+		return s, s.delete()
 	case ActCancel:
 		return s.quit(SearchOutcome{Cancelled: true})
 	case ActBack:
@@ -242,6 +287,9 @@ func (s *Search) View() string {
 			msg = "  (no matches)"
 		}
 		status = append(status, s.st.dim.Render(msg))
+	}
+	if s.errText != "" {
+		status = append(status, s.st.err.Render("  "+firstLine(s.errText)))
 	}
 	var legend []string
 	if !s.o.HideLegend {

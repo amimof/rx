@@ -4,10 +4,12 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/amimof/rx/internal/history"
 	"github.com/amimof/rx/internal/tui"
 )
 
@@ -44,11 +46,20 @@ func runSearch(shellName, query string) error {
 		return s.fail(err)
 	}
 	latest, updates := s.updates()
+	// deleted is set from the search's commands, outside the event loop.
+	var deleted atomic.Bool
 	out, err := tui.RunSearch(tui.SearchOptions{
 		Lines: e.hist.Commands(time.Now()), Query: strings.TrimSpace(query), TTY: tty,
 		Keys: s.cfg.SearchKeys, Prompt: s.cfg.Prompt, Theme: s.cfg.Theme,
 		HideLegend: !s.cfg.Legend, Height: s.cfg.Height, Version: version, Shell: s.sh.Name,
 		Latest: latest, Updates: updates,
+		Delete: func(line string) error {
+			n, err := s.forget(e, history.ExactLine(line))
+			if n > 0 {
+				deleted.Store(true)
+			}
+			return err
+		},
 	})
 	tty.Close()
 	if err != nil {
@@ -58,6 +69,10 @@ func runSearch(shellName, query string) error {
 	case out.Cancelled:
 		return s.cancel()
 	case out.Edit:
+		// The index still has the deleted lines; reindex without them.
+		if deleted.Load() {
+			e = nil
+		}
 		// The editor starts on the command at the end of the line, as it
 		// would with the line in the prompt and the cursor at its end.
 		return s.edit(e, out.Line, len(out.Line))

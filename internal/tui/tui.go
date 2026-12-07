@@ -74,6 +74,11 @@ type Options struct {
 	// Shell is the shell whose syntax the command is highlighted in: zsh,
 	// bash or fish.
 	Shell string
+	// Forget, if not nil, deletes from the shell's history every line
+	// that gave the command's slot key the value, and returns how many it
+	// deleted (ActDelete). It runs outside the event loop; the editor
+	// drops the value from History itself.
+	Forget func(key, value string) (int, error)
 }
 
 // When plugin rules run.
@@ -733,6 +738,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.height = msg.Height
 	case latestMsg:
 		m.o.Latest = string(msg)
+	case forgotMsg:
+		m.forgot(msg)
 	case updateMsg:
 		if msg.ID != m.reqID {
 			return m, nil
@@ -889,10 +896,75 @@ func (m *Model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.insertIn()
 	case ActQuote:
 		m.cycleQuote()
+	case ActDelete:
+		return m, m.forget()
 	default:
 		m.typeKey(k)
 	}
 	return m, nil
+}
+
+// forgotMsg reports that Options.Forget deleted the history lines that
+// gave the slot with ID id the value.
+type forgotMsg struct {
+	id         int
+	key, value string
+	n          int
+	err        error
+}
+
+// forget deletes the selected value of the focused slot from history
+// (ActDelete): every history line that gave the slot that value. Only a
+// value listed from history can be, and not while zoomed in, where rows
+// are parts of values.
+func (m *Model) forget() tea.Cmd {
+	switch {
+	case m.o.Forget == nil:
+		return nil
+	case m.zoom != nil:
+		m.notice = "zoom out to delete a value from history"
+		return nil
+	case m.onAddSlot() || m.cmd.Slots[m.focus].Kind == model.Bool:
+		m.notice = "only values can be deleted from history"
+		return nil
+	}
+	v := m.selected()
+	if v == "" || !slices.Contains(m.rows[m.sel].sources, "history") {
+		m.notice = "pick a value from history to delete it"
+		return nil
+	}
+	s, forget := m.cmd.Slots[m.focus], m.o.Forget
+	return func() tea.Msg {
+		n, err := forget(s.Key, v)
+		return forgotMsg{id: s.ID, key: s.Key, value: v, n: n, err: err}
+	}
+}
+
+// forgot drops the deleted value from History, and from the list if the
+// slot is still focused: the row loses its history source, and goes if no
+// other source lists it.
+func (m *Model) forgot(msg forgotMsg) {
+	if msg.err != nil {
+		m.errText = "delete from history: " + msg.err.Error()
+		return
+	}
+	m.o.History.Forget(m.cmd.Name, msg.key, msg.value)
+	m.notice = fmt.Sprintf("deleted %d history lines", msg.n)
+	if msg.n == 1 {
+		m.notice = "deleted 1 history line"
+	}
+	r := m.cands[msg.value]
+	if m.zoom != nil || m.onAddSlot() || m.cmd.Slots[m.focus].ID != msg.id || r == nil {
+		return
+	}
+	r.sources = slices.DeleteFunc(slices.Clone(r.sources), func(s string) bool { return s == "history" })
+	r.hist = 0
+	if len(r.sources) == 0 {
+		delete(m.cands, msg.value)
+	}
+	keep := m.sel
+	m.filter()
+	m.sel = min(keep, len(m.rows)-1)
 }
 
 // quoteCycle is the order ActQuote moves through: single quotes, double
@@ -1839,7 +1911,9 @@ func (m *Model) helpGroups() [][]string {
 		return [][]string{m.keys.insertHelpItems()}
 	}
 	undo := len(m.undo) > 0 || (m.sp != nil && len(m.sp.Transforms)+len(m.sp.Rules) > 0)
-	groups := [][]string{m.keys.helpItems(undo)}
+	forget := m.o.Forget != nil && m.zoom == nil && !m.onAddSlot() && m.cmd.Slots[m.focus].Kind != model.Bool &&
+		m.sel >= 0 && m.sel < len(m.rows) && slices.Contains(m.rows[m.sel].sources, "history")
+	groups := [][]string{m.keys.helpItems(undo, forget)}
 	if m.zoom != nil {
 		groups[0] = m.keys.zoomHelpItems()
 	}

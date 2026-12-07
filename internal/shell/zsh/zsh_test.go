@@ -456,6 +456,80 @@ func TestWidgetSearchFlushesHistory(t *testing.T) {
 	}
 }
 
+// rx-edit flushes the session's commands to $HISTFILE too, so rx's
+// history candidates include them and FORGET can reload the file.
+func TestWidgetEditFlushesHistory(t *testing.T) {
+	s := fake(t, req("CANCEL"))
+	fakeRx, _ := filepath.Abs("../testdata/fake-rx")
+	s.write("rx", "#!/bin/sh\ncat \"$RX_HISTFILE\" >\"$RX_OUT/hist-at-start\" 2>/dev/null\nexec "+fakeRx+" \"$@\"\n")
+	if err := os.Chmod(filepath.Join(s.dir, "rx"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s.rc("HISTSIZE=100 SAVEHIST=100\n_rx_bin=" + s.dir + "/rx")
+	s.run(append(append([]string{"key:fixture one"}, s.accept()...), append([]string{"expect:> "}, append(typeAndEdit("fixture b"), "file:"+filepath.Join(s.dir, "args"), "sleep:0.2")...)...)...)
+	if got := s.read("hist-at-start"); strings.Count(got, "fixture one") != 1 {
+		t.Errorf("history when rx started = %q", got)
+	}
+}
+
+// FORGET drops lines rx deleted from $HISTFILE from zsh's history list
+// too, so Up doesn't bring them back, without losing the session's other
+// commands, whichever way zsh writes its history.
+func TestWidgetForget(t *testing.T) {
+	for _, opts := range []string{"", "setopt incappendhistory", "setopt sharehistory", "setopt extendedhistory"} {
+		t.Run(opts, func(t *testing.T) {
+			s := fake(t, req("FORGET", "fixture gone", "fixture gone2"), req("CANCEL"))
+			fakeRx, _ := filepath.Abs("../testdata/fake-rx")
+			// rx deletes the lines from the file before it sends FORGET.
+			s.write("rx", "#!/bin/sh\ngrep -v 'fixture gone' \"$RX_HISTFILE\" >\"$RX_HISTFILE.new\"; mv \"$RX_HISTFILE.new\" \"$RX_HISTFILE\"\nexec "+fakeRx+" \"$@\"\n")
+			if err := os.Chmod(filepath.Join(s.dir, "rx"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			s.write("hist", "fixture old\nfixture gone2\n")
+			s.rc("HISTSIZE=100 SAVEHIST=100\n" + opts + "\nfc -R\n_rx_bin=" + s.dir + "/rx; _rx_search_key='^R'; rx-bind")
+			var steps []string
+			for _, c := range []string{"fixture one", "fixture two", "fixture gone"} {
+				steps = append(steps, "key:"+c, "key:\n", "expect:> ")
+			}
+			steps = append(steps, "key:\x12", "file:"+filepath.Join(s.dir, "resp.1"), "sleep:0.3",
+				// Up recalls the last command left: "fixture gone" is gone.
+				"key:\x1b[A", "key:\n", "expect:> ",
+				"key:fc -ln 1 >| "+s.dir+"/mem", "key:\n", "file:"+filepath.Join(s.dir, "mem"), "sleep:0.2",
+				// A second FORGET, and a command after it, which zsh must
+				// still save when it exits.
+				"key:fixture after", "key:\n", "expect:> ", "key:\x12", "sleep:0.5",
+				"key:exit\n", "sleep:0.5")
+			s.run(steps...)
+			if got := s.read("resp.1"); got != "END\n" {
+				t.Errorf("FORGET response = %q", got)
+			}
+			ran := strings.Split(strings.TrimSpace(s.read("ran")), "\n")
+			if len(ran) < 4 || ran[3] != "fixture two" {
+				t.Errorf("Up recalled the wrong command: ran %q", ran)
+			}
+			mem := s.read("mem")
+			for _, want := range []string{"fixture old", "fixture one", "fixture two"} {
+				if !strings.Contains(mem, want) {
+					t.Errorf("history list lost %q:\n%s", want, mem)
+				}
+			}
+			if strings.Contains(mem, "fixture gone") {
+				t.Errorf("history list still has the deleted lines:\n%s", mem)
+			}
+			hist := s.read("hist")
+			// fixture two ran twice, the second time recalled with Up.
+			for want, n := range map[string]int{"fixture old": 1, "fixture one": 1, "fixture two": 2, "fixture after": 1} {
+				if got := strings.Count(hist, want+"\n"); got != n {
+					t.Errorf("history file after exit has %q %d times, want %d:\n%s", want, got, n, hist)
+				}
+			}
+			if strings.Contains(hist, "fixture gone") {
+				t.Errorf("deleted lines written back on exit:\n%s", hist)
+			}
+		})
+	}
+}
+
 // TestWidgetEndToEnd drives the real rx binary: open the editor on
 // "fixture b", filter the shell's completion to alpha and pick it with
 // Ctrl-N, accept and run.
@@ -526,5 +600,36 @@ func TestWidgetEndToEnd(t *testing.T) {
 	s.run(append(steps, s.accept()...)...)
 	if got := s.read("ran"); got != "fixture alpha\n" {
 		t.Errorf("search then edit ran %q", got)
+	}
+
+	// Alt-X deletes from history, the file and zsh's history list: in
+	// search the picked line, every copy of it; in the editor the lines
+	// behind the picked value.
+	forget := func(hist string, steps ...string) (file, mem string) {
+		t.Helper()
+		s := search()
+		s.write("hist", hist)
+		s.rc("HISTSIZE=100 SAVEHIST=100; setopt extendedhistory; fc -R")
+		// Cancelling the editor puts its buffer back; Ctrl-U clears it.
+		steps = append(steps, "key:\x1b", "sleep:0.2", "key:\x1b", "sleep:0.3",
+			"key:\x15fc -ln 1 >| "+s.dir+"/mem\n", "file:"+filepath.Join(s.dir, "mem"), "sleep:0.2")
+		s.run(steps...)
+		return s.read("hist"), s.read("mem")
+	}
+	file, mem := forget(": 1700000000:0;fixture beta\n: 1700000100:0;ls -la\n: 1700000200:0;fixture beta\n",
+		"key:\x12", "expect:2/2", "key:bet", "expect:1/2", "key:\x1bx", "expect:0/1")
+	if strings.Contains(file, "fixture beta") || !strings.Contains(file, "ls -la") {
+		t.Errorf("search delete: history file\n%s", file)
+	}
+	if strings.Contains(mem, "fixture beta") || !strings.Contains(mem, "ls -la") {
+		t.Errorf("search delete: history list\n%s", mem)
+	}
+	file, mem = forget(": 1700000000:0;fixture beta\n: 1700000100:0;fixture gamma\n: 1700000200:0;fixture gamma | cat\n",
+		append(typeAndEdit("fixture b"), "expect:first host", "key:gam", "key:\x0e", "key:\x1bx", "expect:deleted 2 history lines")...)
+	if strings.Contains(file, "gamma") || !strings.Contains(file, "fixture beta") {
+		t.Errorf("editor delete: history file\n%s", file)
+	}
+	if strings.Contains(mem, "gamma") || !strings.Contains(mem, "fixture beta") {
+		t.Errorf("editor delete: history list\n%s", mem)
 	}
 }

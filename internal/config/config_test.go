@@ -127,6 +127,24 @@ search:
 	}
 }
 
+// TestDeleteKeys checks the delete action in both keymaps: alt+x by
+// default, set separately in each.
+func TestDeleteKeys(t *testing.T) {
+	dir := home(t)
+	c, err := Load("")
+	if err != nil || !slices.Equal(c.Keys[tui.ActDelete], []string{"alt+x"}) || !slices.Equal(c.SearchKeys[tui.ActDelete], []string{"alt+x"}) {
+		t.Fatalf("defaults: delete %v, search delete %v, err %v", c.Keys[tui.ActDelete], c.SearchKeys[tui.ActDelete], err)
+	}
+	write(t, filepath.Join(dir, "rx", "config.yaml"), "keys: { delete: [ctrl+k] }\nsearch: { keys: { delete: [] } }\n")
+	if c, err = Load(""); err != nil || !slices.Equal(c.Keys[tui.ActDelete], []string{"ctrl+k"}) || len(c.SearchKeys[tui.ActDelete]) != 0 {
+		t.Fatalf("file: delete %v, search delete %v, err %v", c.Keys[tui.ActDelete], c.SearchKeys[tui.ActDelete], err)
+	}
+	t.Setenv("RX_SEARCH_KEYS_DELETE", "alt+d")
+	if c, err = Load(""); err != nil || !slices.Equal(c.SearchKeys[tui.ActDelete], []string{"alt+d"}) {
+		t.Fatalf("env: search delete %v, err %v", c.SearchKeys[tui.ActDelete], err)
+	}
+}
+
 func TestPrompt(t *testing.T) {
 	dir := home(t)
 	write(t, filepath.Join(dir, "rx", "config.yaml"), "prompt: '$'\n")

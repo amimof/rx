@@ -57,6 +57,8 @@ type Shell struct {
 	HistFile func() string
 	// ReadHistory parses the shell's history file.
 	ReadHistory history.Reader
+	// DeleteHistory removes entries from the shell's history file.
+	DeleteHistory history.Deleter
 	// Cursor is the unit of `rx edit --cursor` and the cursor in DONE.
 	Cursor CursorUnit
 }
@@ -68,26 +70,29 @@ func home(elem ...string) string {
 
 var shells = map[string]*Shell{
 	"zsh": {
-		Name:        "zsh",
-		Script:      func(o ScriptOptions) string { return zsh.Script(zsh.Options(o)) },
-		HistFile:    func() string { return home(".zsh_history") },
-		ReadHistory: history.ReadZsh,
-		Cursor:      Chars,
+		Name:          "zsh",
+		Script:        func(o ScriptOptions) string { return zsh.Script(zsh.Options(o)) },
+		HistFile:      func() string { return home(".zsh_history") },
+		ReadHistory:   history.ReadZsh,
+		DeleteHistory: history.DeleteZsh,
+		Cursor:        Chars,
 	},
 	"bash": {
-		Name:        "bash",
-		Script:      func(o ScriptOptions) string { return bash.Script(bash.Options(o)) },
-		HistFile:    func() string { return home(".bash_history") },
-		ReadHistory: history.ReadBash,
+		Name:          "bash",
+		Script:        func(o ScriptOptions) string { return bash.Script(bash.Options(o)) },
+		HistFile:      func() string { return home(".bash_history") },
+		ReadHistory:   history.ReadBash,
+		DeleteHistory: history.DeleteBash,
 		// The widget converts bash 4's byte offsets.
 		Cursor: Chars,
 	},
 	"fish": {
-		Name:        "fish",
-		Script:      func(o ScriptOptions) string { return fish.Script(fish.Options(o)) },
-		HistFile:    fishHistFile,
-		ReadHistory: history.ReadFish,
-		Cursor:      Chars,
+		Name:          "fish",
+		Script:        func(o ScriptOptions) string { return fish.Script(fish.Options(o)) },
+		HistFile:      fishHistFile,
+		ReadHistory:   history.ReadFish,
+		DeleteHistory: history.DeleteFish,
+		Cursor:        Chars,
 	},
 }
 

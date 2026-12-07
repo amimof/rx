@@ -353,6 +353,47 @@ _rx_complete() {
   _rx_reply "${_rx_out[@]}" END
 }
 
+# FORGET <line...>: rx deleted the lines from $HISTFILE. Delete their
+# entries from the history list too, so they neither come back with Up nor
+# get written back on exit. history -c and -r would leave readline's
+# history position at the start, so Up would recall nothing.
+_rx_forget() {
+  local -a _rx_gone=() _rx_del=()
+  local _rx_a _rx_g _rx_l _rx_n= _rx_cmd= _rx_i _rx_hist
+  for _rx_a in "${_rx_f[@]:1}"; do
+    _rx_unesc "$_rx_a"; _rx_gone+=("$REPLY")
+  done
+  # \1 as the time marks the first line of each entry, as "??" does for
+  # entries without a time; the other lines continue a multi-line entry.
+  _rx_hist=$(HISTTIMEFORMAT=$'\1' builtin history)
+  local _rx_re=$'^ *([0-9]+)[* ] (\1|\\?\\?)(.*)$'
+  _rx_hit() {
+    [[ -n $_rx_n ]] || return
+    for _rx_g in "${_rx_gone[@]}"; do
+      [[ $_rx_cmd == "$_rx_g" ]] && { _rx_del+=("$_rx_n"); return; }
+    done
+  }
+  while IFS= read -r _rx_l; do
+    if [[ $_rx_l =~ $_rx_re ]]; then
+      _rx_hit
+      _rx_n=${BASH_REMATCH[1]} _rx_cmd=${BASH_REMATCH[3]}
+    else
+      _rx_cmd+=$'\n'$_rx_l
+    fi
+  done <<<"$_rx_hist"
+  _rx_hit
+  unset -f _rx_hit
+  # Newest first, so the offsets left to delete stay valid.
+  for (( _rx_i = ${#_rx_del[@]} - 1; _rx_i >= 0; _rx_i-- )); do
+    history -d "${_rx_del[_rx_i]}" 2>/dev/null
+  done
+  # history -d lowers bash's count of the session's new entries, which is
+  # how many it appends on exit, though these were in the file already
+  # (_rx_widget ran history -a). history -a appends none and sets it to 0.
+  (( ${#_rx_del[@]} )) && [[ -n $HISTFILE ]] && history -a 2>/dev/null
+  _rx_reply END
+}
+
 # Shows a message below the prompt.
 _rx_msg() {
   printf 'rx: %s\n' "$1" >&2
@@ -403,6 +444,7 @@ _rx_session() {
         done
         _rx_info "${_rx_args[@]}" ;;
       COMPLETE) _rx_unesc "${_rx_f[1]}"; _rx_complete "$REPLY" ;;
+      FORGET) _rx_forget ;;
       DONE)
         _rx_unesc "${_rx_f[2]}"
         READLINE_LINE=$REPLY
